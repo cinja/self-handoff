@@ -26,9 +26,8 @@ All live tests so far ran headless, except for compact and clear. Each of these 
 
 ## 2. Check Claude's behavior
 
-Check each with a live run whose prompt never mentions the mod. The evidence so far is a few runs with Sonnet and Haiku.
+Check each with a live run whose prompt never mentions the mod. The evidence so far is a few runs with Sonnet and Haiku, plus the Opus runs named below. A list of 3 tiny tasks split into 3 sessions on Opus in 6 of 6 runs; script: `X:\claude\mods-scratch\tiny_live.py <model> <run>`. Sonnet and Haiku were not repeated (3 of 3 earlier, before the "keep next short" sentence).
 
-- [ ] Repeat the tiny-task scenario. Splitting into separate sessions succeeded in 3 of 3 runs, which is a small sample.
 - [ ] Run on Opus at other effort levels. On the default effort, Opus split a list of 5 items in 3 of 3 runs, and "next" stayed at 147 to 355 characters without growing.
 - [ ] Get Sonnet to split task lists again. With the "keep next short" sentence in `PROMPT_REMINDER`, it split only 1 of 7 runs (without that sentence 4 of 5, old rules 6 of 7), and "next" still lists finished items. Haiku is untested. `clear` between large tasks is verified only on Opus (3 of 3); script: `X:\claude\mods-scratch\large_live.py <model>`.
 - [ ] No unwanted `handoff` calls in ordinary sessions that have no task list.
