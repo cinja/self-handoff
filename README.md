@@ -1,4 +1,4 @@
-# compact-relay
+# Session Handoff
 
 A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) that lets Claude manage its own context. Claude can compact or clear its session and continue on its own, so a task list runs unattended with a separate, resumable session for each task.
 
@@ -18,14 +18,14 @@ You don't have to explain any of this to Claude. The mod adds its rules to the s
 Requires Claude Code v2.1.287 or later. In a Claude Code session, run:
 
 ```text
-/plugin marketplace add cinja/compact-relay
-/plugin install compact-relay@compact-relay
+/plugin marketplace add cinja/session-handoff
+/plugin install session-handoff@session-handoff
 ```
 
 To try it for one session from a local copy:
 
 ```bash
-claude --plugin-dir ./compact-relay
+claude --plugin-dir ./session-handoff
 ```
 
 ## Usage

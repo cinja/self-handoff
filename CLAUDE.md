@@ -1,6 +1,6 @@
-# compact-relay
+# Session Handoff
 
-Claude Code mod; all logic is in `hooks/register.js`, tests are in `tests/`.
+Claude Code mod; all logic is in `hooks/register.js`, tests are in `tests/`, open work is in `ROADMAP.md`.
 
 - Run `claude plugin validate .` and `claude plugin test` before every commit; unit tests use stubs, so verify behavior changes in a live run too.
 - Mod API facts come from the `.d.ts` Claude Code generates in `.claude-plugin/types/` (gitignored), which outranks the online docs.

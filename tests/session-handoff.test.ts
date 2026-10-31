@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-const TOOL = 'mcp__compact-relay__handoff'
+const TOOL = 'mcp__session-handoff__handoff'
 const turn = (extra: object = {}) => ({
   turnId: 't',
   answer: 'ok',
@@ -122,7 +122,7 @@ test('adds the guidance to the system prompt only when the tool is offered', asy
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' }] }))
   const base = { model: 'm', promptModel: 'm', surfaces: [], outputStyle: null, traits: [] }
   const offered: any = await $.prompt.compose({ ...base, tools: [TOOL] } as any)
-  expect(offered.sections.map((section: any) => section.id)).toEqual(['intro', 'compact-relay:guidance'])
+  expect(offered.sections.map((section: any) => section.id)).toEqual(['intro', 'session-handoff:guidance'])
   const other: any = await $.prompt.compose({ ...base, tools: ['Read'] } as any)
   expect(other.sections.map((section: any) => section.id)).toEqual(['intro'])
 })

@@ -3,7 +3,7 @@
 //   compact: same task, smaller context, same session
 //   clear:   new task, new session; the old one stays available through /resume
 
-const TOOL = 'mcp__compact-relay__handoff'
+const TOOL = 'mcp__session-handoff__handoff'
 const MAX_HANDOFFS = 50
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'auto']
 
@@ -97,7 +97,7 @@ export function register(on) {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     if (!e.tools.includes(TOOL)) return composed
-    return { ...composed, sections: [...composed.sections, { id: 'compact-relay:guidance', text: GUIDANCE, scope: 'session' }] }
+    return { ...composed, sections: [...composed.sections, { id: 'session-handoff:guidance', text: GUIDANCE, scope: 'session' }] }
   })
 
   on('prompt.submit', async ($, e, next) => next({ ...e, context: [...(e.context ?? []), PROMPT_REMINDER] }))
