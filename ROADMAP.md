@@ -6,7 +6,6 @@ Open work until Session Handoff can be published. Remove items when they're done
 
 All live tests so far ran headless. Each of these is still open in an interactive session:
 
-- [ ] `clear`: a new session starts, the follow-up prompt runs, and the log line names the previous session.
 - [ ] Resuming a previous session with `claude --resume <id>`.
 - [ ] Pressing Esc during a turn drops a pending handoff and stops the chain. So far this has only been unit tested.
 - [ ] An unknown model stops the chain and shows the prompt that didn't start. So far this has only been unit tested.
