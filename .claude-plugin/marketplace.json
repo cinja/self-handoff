@@ -1,0 +1,11 @@
+{
+  "name": "compact-relay",
+  "owner": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
+  "plugins": [
+    {
+      "name": "compact-relay",
+      "source": "./",
+      "description": "Lets Claude compact or clear its own session and continue automatically, with one session per independent task"
+    }
+  ]
+}
