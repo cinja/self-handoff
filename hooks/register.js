@@ -17,13 +17,15 @@ You have the tool ${TOOL}. Use it on your own initiative; the user does not need
 - mode "compact": within a large task, once finished work such as research or exploration fills the context and is no longer needed in full. The session continues with a summary. Pass in "instructions" what the summary must keep, and in "next" how to continue.
 - mode "clear": mandatory between independent tasks. As soon as a task is finished and a further task that does not build on it is queued, such as the next item of a task list, call it before you start that task. Do this even if both tasks are tiny and the context is nearly empty: each independent task gets its own session, so that it can be resumed on its own later. Never do two independent tasks in one session, and never batch them in parallel tool calls. Check this before your first tool call: if a request contains several independent tasks, do only the first one, then call handoff with mode "clear" for the rest. This starts a new session with no memory of this conversation and clears the user's view; the old session stays resumable. "next" must stand alone, so record state and results in files first and point to them, including where the task list is.
 
+Keep "next" short, whichever the mode: at most a few lines saying where the task list is and what comes next. It must not carry history, results, skipped items, or instructions forward, because a prompt that grows with each handoff defeats the purpose of handing off. Put all of that in the task list or another file the project already has, and only create a new file if none fits.
+
 Do not use it when no further work is queued, when you need input from the user, or when the user should read your answer. Do not use compact for small tasks that barely use context. Make the call your last action in the turn, then end the turn.
 
 Choosing a model or effort is the user's decision. Pass "model" or "effort" only when the user has explicitly assigned them to the work that "next" starts, such as per task in a task list, and pass exactly what was assigned. Never pass them on your own judgment, not even when a task looks easy or hard. Without them the current setting continues. A setting stays active after a handoff, so if the assigned work names none, omit them. After a clear you remember nothing, so such assignments must be in a file or in "next".`
 
 // The system prompt alone proved unreliable: a tiny task list was still batched in one of two
 // runs. This line reaches Claude with each prompt, right where the work gets planned.
-const PROMPT_REMINDER = 'If this request contains several independent tasks: do only the first one, then call handoff with mode "clear" for the rest, however small they are. Never batch them.'
+const PROMPT_REMINDER = 'If this request contains several independent tasks: do only the first one, then call handoff with mode "clear" for the rest, however small they are. Never batch them. Keep "next" to a few lines: state, skipped items, and standing instructions go in the task list, not in the prompt.'
 
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Last action in a turn.'
 
