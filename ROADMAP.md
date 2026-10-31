@@ -2,11 +2,7 @@
 
 Open work until Session Handoff can be published. Remove items when they're done.
 
-## 1. Finish the rename
-
-- [ ] Push the branch and merge it into `main`. On GitHub, `main` still contains the old name `compact-relay`.
-
-## 2. Verify interactive sessions
+## 1. Verify interactive sessions
 
 All live tests so far ran headless. Each of these is still open in an interactive session:
 
@@ -18,7 +14,7 @@ All live tests so far ran headless. Each of these is still open in an interactiv
 - [ ] Stop messages are visible, through the log line and the terminal notification.
 - [ ] Installing from the repository with `/plugin marketplace add` and `/plugin install`, which has never been tried.
 
-## 3. Check Claude's behavior
+## 2. Check Claude's behavior
 
 Check each with a live run whose prompt never mentions the mod. The evidence so far is a few runs with Sonnet and Haiku.
 
@@ -29,7 +25,7 @@ Check each with a live run whose prompt never mentions the mod. The evidence so 
 - [ ] Model and effort stay unchanged when the user assigned none.
 - [ ] Decide whether a task list that assigns a model to its first task should still produce a nearly empty first session.
 
-## 4. Improve the mod
+## 3. Improve the mod
 
 - [ ] Detect a compaction that another hook vetoed. Today the follow-up prompt starts anyway, because `/compact` runs through `$.command.run`.
 - [ ] Measure what the system prompt section and the per-prompt reminder cost in context, and shorten them if worthwhile.
@@ -38,7 +34,7 @@ Check each with a live run whose prompt never mentions the mod. The evidence so 
 - [ ] Translate the entire project into English. This includes user-facing messages and tool results, which are German today, and the matching rule in `CLAUDE.md`.
 - [ ] Add a repeatable live test to the repository. The current scripts are one-offs in `X:\claude\mods-scratch`.
 
-## 5. Prepare the release
+## 4. Prepare the release
 
 - [ ] Research whether a plugin, mod, or built-in feature already lets Claude compact or clear its own session and continue automatically.
 - [ ] Check that `session-handoff` is free in the plugin directory and on GitHub as a public name.
