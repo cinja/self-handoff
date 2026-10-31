@@ -28,10 +28,9 @@ All live tests so far ran headless, except for compact and clear. Each of these 
 
 Check each with a live run whose prompt never mentions the mod. The evidence so far is a few runs with Sonnet and Haiku.
 
-- [ ] `clear` between two large, independent tasks, chosen without being told to. Only tiny tasks have been observed. Script: `X:\claude\mods-scratch\large_live.py opus`. A Sonnet run with Bash available peaked at 26k tokens, which isn't large and doesn't count.
 - [ ] Repeat the tiny-task scenario. Splitting into separate sessions succeeded in 3 of 3 runs, which is a small sample.
 - [ ] Run on Opus at other effort levels. On the default effort, Opus split a list of 5 items in 3 of 3 runs, and "next" stayed at 147 to 355 characters without growing.
-- [ ] Get Sonnet to split task lists again. With the "keep next short" sentence in `PROMPT_REMINDER`, it split only 1 of 7 runs (without that sentence 4 of 5, old rules 6 of 7), and "next" still lists finished items. Haiku is untested.
+- [ ] Get Sonnet to split task lists again. With the "keep next short" sentence in `PROMPT_REMINDER`, it split only 1 of 7 runs (without that sentence 4 of 5, old rules 6 of 7), and "next" still lists finished items. Haiku is untested. `clear` between large tasks is verified only on Opus (3 of 3); script: `X:\claude\mods-scratch\large_live.py <model>`.
 - [ ] No unwanted `handoff` calls in ordinary sessions that have no task list.
 - [ ] Model and effort stay unchanged when the user assigned none.
 - [ ] Decide whether a task list that assigns a model to its first task should still produce a nearly empty first session.
