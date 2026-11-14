@@ -191,29 +191,14 @@ test('recommends a handoff once, and again after the fill dropped below the thre
   expect(hits).toEqual([false, true, false, false, true])
 })
 
-test('the force threshold interrupts the turn and submits the handoff instruction', async ($, on) => {
-  const { clock, calls } = stubs(on)
-  const aborted: string[] = []
+test('the force threshold tells Claude once to hand off, in place of the recommendation', async ($, on) => {
   on('session.usage', () => usage(85))
-  on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
-  on('turn.abort', ($: any, e: any) => {
-    aborted.push(e.turnId)
-    return { value: undefined }
-  })
   readStub(on)
-  await $.turn.start({ turnId: 't1' } as any)
-  const answer: any = await $.tool.call(read)
-  expect((answer.context ?? []).some((note: string) => note.includes('Plan a session handoff'))).toBe(false)
-  await clock.settle()
-  expect(aborted).toEqual(['t1'])
-  await $.turn.complete(turn({ isAborted: true }))
-  await clock.settle()
-  expect(calls.length).toBe(1)
-  expect(calls[0]).toContain('interrupted')
-  expect(calls[0]).toContain('Hand off now')
-  await $.tool.call(read)
-  await clock.settle()
-  expect(aborted.length).toBe(1)
+  const first: any = await $.tool.call(read)
+  expect(first.context.some((note: string) => note.includes('Hand off now'))).toBe(true)
+  expect(first.context.some((note: string) => note.includes('Plan a session handoff'))).toBe(false)
+  const second: any = await $.tool.call(read)
+  expect(second.context ?? []).toEqual([])
 })
 
 test('a prompt over the force threshold carries the handoff instruction', async ($, on) => {
@@ -222,7 +207,6 @@ test('a prompt over the force threshold carries the handoff instruction', async 
   const answer: any = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
   const forced = answer.context.find((note: string) => note.includes('Hand off now'))
   expect(forced).toBeDefined()
-  expect(forced).not.toContain('interrupted')
 })
 
 const advice = (answer: any) => (answer.context ?? []).find((note: string) => /Plan a session handoff|Hand off now/.test(note))
