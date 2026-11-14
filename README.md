@@ -44,6 +44,8 @@ The mod tells Claude how full the context window is: from an offset on, once per
 
 Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, the mod interrupts the turn after the current tool result, stopping tools still running, and submits a prompt telling Claude to hand off now. If the fill is already past it when you send a prompt, the instruction goes with your prompt instead. Each fires once and rearms when the fill drops below it.
 
+Both thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early. If the fill is already past the second threshold by then, the mod skips the advice and interrupts right away.
+
 ### Settings
 
 Run `/handoff-settings` to open a pane with these values. They are kept between sessions.
@@ -54,6 +56,7 @@ Run `/handoff-settings` to open a pane with these values. They are kept between 
 | Interval | 5 points | Distance between two reports |
 | Recommend handoff at | 20 % | Fill at which Claude is advised once to plan a handoff; -1 turns it off |
 | Force handoff at | 40 % | Fill at which the turn is interrupted and Claude is told to hand off now; -1 turns it off |
+| Minimum tokens | 160000 | Tokens the context must hold before either threshold applies; 0 turns it off |
 | Max handoffs | -1 | Consecutive handoffs before the chain stops; -1 means no limit |
 
 ## Safeguards

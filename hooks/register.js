@@ -8,9 +8,11 @@ const TOOL = 'mcp__session-handoff__handoff'
 // Context reports: from `offset` percent on, Claude is told the fill once per `interval` points.
 // From `recommendAt` percent on, Claude is advised once to plan a handoff; from `forceAt` on, the
 // turn is interrupted and Claude is told to hand off now. -1 turns either off.
+// Both wait for the fill to reach `minTokens`, so a small window isn't handed off early; 0 turns
+// that off.
 // `maxHandoffs` caps a chain; -1 means no cap.
 const SETTINGS_KEY = 'settings'
-const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, maxHandoffs: -1 }
+const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
 const PANE = 'handoff-settings'
 const COMMAND = 'handoff-settings'
 
@@ -40,6 +42,7 @@ export function parseSettings(e) {
   const interval = Number(e.interval)
   const recommendAt = Number(e.recommendAt)
   const forceAt = Number(e.forceAt)
+  const minTokens = Number(e.minTokens)
   const maxHandoffs = Number(e.maxHandoffs)
   const isThreshold = (value) => Number.isInteger(value) && (value === -1 || (value >= 1 && value <= 100))
   if (!Number.isInteger(offset) || offset < 0 || offset > 100) return { error: 'Offset muss eine ganze Zahl von 0 bis 100 sein.' }
@@ -47,8 +50,9 @@ export function parseSettings(e) {
   if (!isThreshold(recommendAt)) return { error: 'Empfehlung muss eine ganze Zahl von 1 bis 100 sein, oder -1 für aus.' }
   if (!isThreshold(forceAt)) return { error: 'Erzwingen muss eine ganze Zahl von 1 bis 100 sein, oder -1 für aus.' }
   if (recommendAt !== -1 && forceAt !== -1 && forceAt <= recommendAt) return { error: 'Erzwingen muss über der Empfehlung liegen.' }
+  if (!Number.isInteger(minTokens) || minTokens < 0) return { error: 'Sockel muss eine ganze Zahl ab 0 sein; 0 heißt aus.' }
   if (!Number.isInteger(maxHandoffs) || maxHandoffs < -1) return { error: 'Max. Handoffs muss eine ganze Zahl ab 0 sein, oder -1 für unbegrenzt.' }
-  return { settings: { offset, interval, recommendAt, forceAt, maxHandoffs } }
+  return { settings: { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } }
 }
 
 const isReached = (percent, threshold) => threshold !== -1 && typeof percent === 'number' && percent >= threshold
@@ -70,11 +74,13 @@ async function checkContext($) {
     notes.push('Context window: ' + percent + '% full' + tokens + '.')
   }
   reportedStep = step
-  const isForceReached = isReached(percent, settings.forceAt)
+  // A host that reports no token count can't be held to the floor, so the percentages decide
+  const isFloorReached = context.tokens === undefined || context.tokens >= settings.minTokens
+  const isForceReached = isFloorReached && isReached(percent, settings.forceAt)
   const isForce = isForceReached && !isForced && !pending
   isForced = isForceReached && (isForced || isForce)
   // Forcing says all the recommendation would, so it uses up the recommendation too
-  const isRecommendReached = isReached(percent, settings.recommendAt)
+  const isRecommendReached = isFloorReached && isReached(percent, settings.recommendAt)
   const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
   if (isRecommend) notes.push(recommendText(percent))
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
@@ -188,7 +194,7 @@ export function register(on) {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE) return next(e)
     const { Box, Text, Input } = $.ui.resolve(e)
-    const { offset, interval, recommendAt, forceAt, maxHandoffs } = settings
+    const { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } = settings
     const off = (value, text) => (value === -1 ? 'Aus' : text) + ' · -1 heißt aus'
     return Box({
       flexDirection: 'column',
@@ -201,6 +207,8 @@ export function register(on) {
         Text({ dimColor: true, children: off(recommendAt, 'Einmalige Empfehlung an Claude bei ' + recommendAt + ' %') }),
         Input({ key: 'forceAt', label: 'Handoff erzwingen ab (%): ', value: String(forceAt), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'forceAt', value) }),
         Text({ dimColor: true, children: off(forceAt, 'Turn wird bei ' + forceAt + ' % unterbrochen, Claude soll sofort übergeben') }),
+        Input({ key: 'minTokens', label: 'Sockel (Tokens): ', value: String(minTokens), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'minTokens', value) }),
+        Text({ dimColor: true, children: (minTokens === 0 ? 'Aus' : 'Empfehlen und Erzwingen greifen erst ab ' + minTokens + ' Tokens im Kontext') + ' · 0 heißt aus' }),
         Input({ key: 'maxHandoffs', label: 'Max. Handoffs in Folge: ', value: String(maxHandoffs), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'maxHandoffs', value) }),
         Text({ dimColor: true, children: maxHandoffs === -1 ? 'Unbegrenzt · -1 heißt unbegrenzt' : 'Kette stoppt nach ' + maxHandoffs + ' Handoffs · -1 heißt unbegrenzt' }),
         paneError ? Text({ color: 'red', children: paneError }) : null,

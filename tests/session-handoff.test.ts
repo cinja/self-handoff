@@ -123,7 +123,7 @@ test('by default a chain has no handoff limit', async ($, on) => {
   expect(notices).toEqual([])
 })
 
-const usage = (percent: number | undefined) => ({ value: { startedAt: 0, context: { percent, tokens: 1000, window: 200000 }, rateLimits: [] } })
+const usage = (percent: number | undefined, tokens: number | undefined = (percent ?? 0) * 2000) => ({ value: { startedAt: 0, context: { percent, tokens, window: 200000 }, rateLimits: [] } })
 const read = { tool: 'Read', file_path: 'a.txt' } as any
 const readStub = (on: any) => on('tool.call', { tool: 'Read' }, () => ({ result: 'ok' }))
 
@@ -178,7 +178,10 @@ test('a configured max stops the chain there', async ($, on) => {
 test('recommends a handoff once, and again after the fill dropped below the threshold', async ($, on) => {
   let percent = 0
   on('session.usage', () => usage(percent))
+  on('store.get', () => ({ value: { minTokens: 0 } }))
+  startStubs(on)
   readStub(on)
+  await $.session.start({ cwd: '.' } as any)
   const hits: boolean[] = []
   for (const value of [15, 20, 25, 10, 22]) {
     percent = value
@@ -220,4 +223,24 @@ test('a prompt over the force threshold carries the handoff instruction', async 
   const forced = answer.context.find((note: string) => note.includes('Hand off now'))
   expect(forced).toBeDefined()
   expect(forced).not.toContain('interrupted')
+})
+
+const advice = (answer: any) => (answer.context ?? []).find((note: string) => /Plan a session handoff|Hand off now/.test(note))
+
+test('below the token floor neither threshold applies', async ($, on) => {
+  let tokens: number | undefined = 100000
+  on('session.usage', () => usage(50, tokens))
+  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
+  const prompt = { text: 'Hallo', origin: { kind: 'composer' } } as any
+  expect(advice(await $.prompt.submit(prompt))).toBeUndefined()
+  // Past the force threshold once the floor is reached: forced without a recommendation first
+  tokens = 160000
+  expect(advice(await $.prompt.submit(prompt))).toContain('Hand off now')
+})
+
+test('without a token count the percentages decide alone', async ($, on) => {
+  on('session.usage', () => ({ value: { startedAt: 0, context: { percent: 30, window: 200000 }, rateLimits: [] } }))
+  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
+  const answer = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
+  expect(advice(answer)).toContain('Plan a session handoff')
 })
