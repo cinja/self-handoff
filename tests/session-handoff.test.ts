@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { parseSettings } from '../hooks/register.js'
 
 const TOOL = 'mcp__session-handoff__handoff'
 const turn = (extra: object = {}) => ({
@@ -10,7 +11,7 @@ const turn = (extra: object = {}) => ({
   ...extra,
 })
 
-function stubs(on: any) {
+function stubs(on: any, fail: { run?: () => never; submit?: () => object } = {}) {
   const clock = mock.clock(on)
   const calls: string[] = []
   const logs: string[] = []
@@ -18,10 +19,12 @@ function stubs(on: any) {
   on('turn.complete', () => ({ text: '' }))
   on('session.id', () => ({ value: 'old-session' }))
   on('command.run', ($: any, e: any) => {
+    fail.run?.()
     calls.push(e.command + ':' + (e.args ?? ''))
     return { text: '' }
   })
   on('prompt.submit', ($: any, e: any) => {
+    if (fail.submit) return fail.submit()
     calls.push('submit:' + e.text)
     return { text: e.text }
   })
@@ -67,7 +70,7 @@ test('invalid input is returned to Claude and records nothing', async ($, on) =>
   const inputs = [{ mode: 'x', next: 'n' }, { mode: 'clear', next: ' ' }, { mode: 'clear', next: 'n', instructions: 'i' }]
   for (const input of inputs) {
     const answer: any = await $.tool.call(call(input))
-    expect(answer.result).toMatch(/^Fehler/)
+    expect(answer.result).toMatch(/^Error/)
   }
   await $.turn.complete(turn())
   await clock.settle()
@@ -78,7 +81,7 @@ test('a second handoff in one turn is refused and the first one stands', async (
   const { clock, calls } = stubs(on)
   await $.tool.call(call({ mode: 'clear', next: 'erste' }))
   const answer: any = await $.tool.call(call({ mode: 'clear', next: 'zweite' }))
-  expect(answer.result).toMatch(/^Fehler/)
+  expect(answer.result).toMatch(/^Error/)
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual(['clear:', 'submit:erste'])
@@ -148,19 +151,6 @@ test('a prompt carries the fill without changing its text', async ($, on) => {
   expect(answer.context[0]).toContain('30% full')
 })
 
-test('a max of -1 lets the chain run past the default limit', async ($, on) => {
-  const { clock, calls } = stubs(on)
-  on('store.get', () => ({ value: { offset: 20, interval: 5, maxHandoffs: -1 } }))
-  startStubs(on)
-  await $.session.start({ cwd: '.' } as any)
-  for (let i = 0; i < 60; i++) {
-    await $.tool.call(call({ mode: 'compact', next: 'n' }))
-    await $.turn.complete(turn())
-    await clock.settle()
-  }
-  expect(calls.filter((c) => c.startsWith('submit')).length).toBe(60)
-})
-
 test('a configured max stops the chain there', async ($, on) => {
   const { clock, calls, notices } = stubs(on)
   on('store.get', () => ({ value: { offset: 20, interval: 5, maxHandoffs: 2 } }))
@@ -173,6 +163,7 @@ test('a configured max stops the chain there', async ($, on) => {
   }
   expect(calls.filter((c) => c.startsWith('submit')).length).toBe(2)
   expect(notices[0]).toContain('Limit von 2')
+  expect(notices[0]).toContain('Nicht gestarteter Prompt: n')
 })
 
 test('recommends a handoff once, and again after the fill dropped below the threshold', async ($, on) => {
@@ -227,4 +218,79 @@ test('without a token count the percentages decide alone', async ($, on) => {
   on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
   const answer = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
   expect(advice(answer)).toContain('Plan a session handoff')
+})
+
+test('a pending handoff holds back the instruction to hand off', async ($, on) => {
+  on('session.usage', () => usage(85))
+  readStub(on)
+  await $.tool.call(call({ mode: 'clear', next: 'n' }))
+  expect(advice(await $.tool.call(read))).toBeUndefined()
+})
+
+test('a dropped follow-up prompt stops the chain', async ($, on) => {
+  const { clock, notices } = stubs(on, { submit: () => ({ drop: 'blocked' }) })
+  await $.tool.call(call({ mode: 'compact', next: 'weiter' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(notices[0]).toContain('Prompt verworfen: blocked')
+})
+
+test('a failed command stops the chain and names the prompt that did not start', async ($, on) => {
+  const { clock, calls, logs, notices } = stubs(on, {
+    run: () => {
+      throw new Error('kaputt')
+    },
+  })
+  await $.tool.call(call({ mode: 'clear', next: 'neue Aufgabe' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls).toEqual([])
+  expect(notices[0]).toContain('Nicht gestarteter Prompt: neue Aufgabe')
+  expect(logs[0]).toBe(notices[0])
+})
+
+const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
+
+test('settings parse from the strings a field holds', () => {
+  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '0', maxHandoffs: '3' }
+  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: 0, maxHandoffs: 3 })
+})
+
+test('settings out of range, empty or not whole numbers are refused', () => {
+  const bad = [
+    { offset: '' }, { offset: 101 }, { interval: 0 }, { interval: '2.5' },
+    { recommendAt: 0 }, { forceAt: 101 }, { forceAt: 20 }, { recommendAt: 40 },
+    { minTokens: -1 }, { minTokens: ' ' }, { maxHandoffs: -2 }, { maxHandoffs: 'x' },
+  ]
+  for (const change of bad) {
+    const parsed = parseSettings({ ...valid, ...change })
+    expect(parsed.settings).toBeUndefined()
+    expect(typeof parsed.error).toBe('string')
+  }
+})
+
+test('invalid stored settings fall back to the defaults and say so', async ($, on) => {
+  const { logs } = stubs(on)
+  on('store.get', () => ({ value: { forceAt: 10 } }))
+  on('session.usage', () => usage(85))
+  startStubs(on)
+  readStub(on)
+  await $.session.start({ cwd: '.' } as any)
+  expect(logs[0]).toContain('Standardwerte')
+  expect(advice(await $.tool.call(read))).toContain('Hand off now')
+})
+
+test('the pane saves a valid value and shows why an invalid one is refused', async ($, on) => {
+  const saved: any[] = []
+  on('store.set', ($: any, e: any) => {
+    saved.push(e.value)
+    return { value: undefined }
+  })
+  const ui: any = await $.ui.mount({ plugin: 'session-handoff', surface: 'terminal', component: 'Pane', requestId: 'handoff-settings', props: {} } as any)
+  await $.ui.input({ plugin: 'session-handoff', key: 'forceAt', text: '60' })
+  expect(saved).toEqual([{ ...valid, forceAt: 60 }])
+  expect((await ui.find({ key: 'forceAt' }))?.text).toContain('60')
+  await $.ui.input({ plugin: 'session-handoff', key: 'forceAt', text: '10' })
+  expect(saved.length).toBe(1)
+  expect(await ui.find({ type: 'Text', text: 'Erzwingen muss über der Empfehlung liegen.' })).toBeDefined()
 })

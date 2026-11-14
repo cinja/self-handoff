@@ -35,13 +35,16 @@ export function reportStep(percent, { offset, interval }) {
   return Math.floor((percent - offset) / interval)
 }
 
+// Number('') is 0, so an emptied field would otherwise pass as a value
+const toNumber = (value) => (typeof value === 'string' && !value.trim() ? NaN : Number(value))
+
 export function parseSettings(e) {
-  const offset = Number(e.offset)
-  const interval = Number(e.interval)
-  const recommendAt = Number(e.recommendAt)
-  const forceAt = Number(e.forceAt)
-  const minTokens = Number(e.minTokens)
-  const maxHandoffs = Number(e.maxHandoffs)
+  const offset = toNumber(e.offset)
+  const interval = toNumber(e.interval)
+  const recommendAt = toNumber(e.recommendAt)
+  const forceAt = toNumber(e.forceAt)
+  const minTokens = toNumber(e.minTokens)
+  const maxHandoffs = toNumber(e.maxHandoffs)
   const isThreshold = (value) => Number.isInteger(value) && (value === -1 || (value >= 1 && value <= 100))
   if (!Number.isInteger(offset) || offset < 0 || offset > 100) return { error: 'Offset muss eine ganze Zahl von 0 bis 100 sein.' }
   if (!Number.isInteger(interval) || interval < 1 || interval > 100) return { error: 'Intervall muss eine ganze Zahl von 1 bis 100 sein.' }
@@ -102,9 +105,9 @@ async function saveSetting($, field, value) {
 
 // Validation lives here so Claude gets the reason as a tool result and can correct the call
 export function parseRequest(e) {
-  if (e.mode !== 'compact' && e.mode !== 'clear') return { error: 'mode muss "compact" oder "clear" sein.' }
-  if (typeof e.next !== 'string' || !e.next.trim()) return { error: 'next darf nicht leer sein.' }
-  if (e.mode === 'clear' && e.instructions) return { error: 'instructions gilt nur für mode "compact".' }
+  if (e.mode !== 'compact' && e.mode !== 'clear') return { error: 'mode must be "compact" or "clear".' }
+  if (typeof e.next !== 'string' || !e.next.trim()) return { error: 'next must not be empty.' }
+  if (e.mode === 'clear' && e.instructions) return { error: 'instructions applies only to mode "compact".' }
   return { request: { mode: e.mode, next: e.next, instructions: e.instructions } }
 }
 
@@ -134,7 +137,9 @@ async function handoff($, request) {
 export function register(on) {
   on('session.start', async ($, e, next) => {
     const stored = await $.store.get(SETTINGS_KEY).catch(() => undefined)
-    settings = parseSettings({ ...DEFAULTS, ...(stored ?? {}) }).settings ?? { ...DEFAULTS }
+    const { settings: parsed, error } = parseSettings({ ...DEFAULTS, ...(stored ?? {}) })
+    settings = parsed ?? { ...DEFAULTS }
+    if (error) $.ui.log('Gespeicherte Einstellungen sind ungültig, es gelten die Standardwerte: ' + error)
     reportedStep = -1
     isRecommended = false
     isForced = false
@@ -203,12 +208,12 @@ export function register(on) {
 
   // Answering here means no permission prompt; the tool only records the request
   on('tool.call', { tool: TOOL }, async ($, e) => {
-    if (e.agentId !== undefined) return { result: 'Fehler: handoff ist nur in der Hauptsession erlaubt.' }
-    if (pending) return { result: 'Fehler: Es ist bereits ein handoff vorgemerkt. Beende jetzt den Turn.' }
+    if (e.agentId !== undefined) return { result: 'Error: handoff is only allowed in the main session.' }
+    if (pending) return { result: 'Error: a handoff is already recorded. End your turn now.' }
     const { request, error } = parseRequest(e)
-    if (error) return { result: 'Fehler: ' + error }
+    if (error) return { result: 'Error: ' + error }
     pending = request
-    return { result: 'Vorgemerkt. Beende jetzt deinen Turn ohne weitere Tool-Aufrufe.' }
+    return { result: 'Recorded. End your turn now without further tool calls.' }
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -223,7 +228,7 @@ export function register(on) {
     }
     if (++handoffs > settings.maxHandoffs && settings.maxHandoffs !== -1) {
       handoffs = 0
-      stop($, 'Limit von ' + settings.maxHandoffs + ' Durchläufen erreicht')
+      stop($, 'Limit von ' + settings.maxHandoffs + ' Durchläufen erreicht | Nicht gestarteter Prompt: ' + request.next)
       return result
     }
     // Run after this hook returns: both commands wait for an idle session

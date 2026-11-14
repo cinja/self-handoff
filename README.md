@@ -63,12 +63,12 @@ Run `/handoff-settings` to open a pane with these values. They are kept between 
 
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
 - A chain has no limit by default, so only Esc stops it. Set a maximum of consecutive handoffs in `/handoff-settings`.
-- If the follow-up prompt can't start, the chain stops. The message contains the prompt that didn't start.
+- If the follow-up prompt can't start or the handoff limit is reached, the chain stops. The message contains the prompt that didn't start.
 - Subagents can't call `handoff`.
 
 ## Limitations
 
-- **No usage rules.** Without guidance in the system prompt, Claude decides from the tool description alone when to compact or clear.
+- **Guidance is advisory.** The mod adds no rules to the system prompt. Claude decides from the tool description, the context reports and the two threshold notes when to hand off and in which mode.
 - **A vetoed compaction goes unnoticed.** If another mod's hook skips the compaction, the follow-up prompt still starts.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once per crossing.
