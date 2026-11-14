@@ -8,10 +8,10 @@ The mod gives Claude a `handoff` tool. Claude calls it as the last action of a t
 
 | Mode | Used for | Result |
 |---|---|---|
-| `compact` | Within a large task, for example after research | Same session with a summary, then the task continues |
-| `clear` | Between independent tasks, however small | New session; the old one stays available through `claude --resume` |
+| `clear` | The default: the follow-up prompt carries all the next session needs | New session; the old one stays available through `claude --resume` |
+| `compact` | Only when that doesn't fit into the follow-up prompt, such as long instructions that exist only in the conversation | Same session with a summary, then the work continues |
 
-The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state and the next step, without history. Context reports and thresholds (below) tell Claude when it's time.
+The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state, the next step and the instructions that still apply, without history. Context reports and thresholds (below) tell Claude when it's time.
 
 ## Install
 
@@ -36,7 +36,7 @@ Give Claude a task list as usual:
 Work through the tasks in tasks.md one after the other.
 ```
 
-Each independent task then runs in its own session. A new session remembers nothing of the previous one, so Claude passes the current state and the next step in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID.
+Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID.
 
 ### Context reports
 

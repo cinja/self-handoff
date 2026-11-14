@@ -14,7 +14,7 @@ const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, maxHan
 const PANE = 'handoff-settings'
 const COMMAND = 'handoff-settings'
 
-const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Use mode "compact" when the current task continues, mode "clear" when the next task is independent. Put the current state and what to do next in "next", without the history of how you got there. Call it as the last action in a turn.'
+const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state, what to do next, and the instructions from the user that still apply, without the history of how you got there. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
 let pending = null
 let handoffs = 0
@@ -140,7 +140,7 @@ export function register(on) {
         type: 'object',
         properties: {
           mode: { type: 'string', enum: ['compact', 'clear'] },
-          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state and what to do next, no history' },
+          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state, what to do next and the instructions that still apply, no history' },
           instructions: { type: 'string', description: 'compact only: what the summary must keep' },
         },
         required: ['mode', 'next'],
