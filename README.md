@@ -11,7 +11,7 @@ The mod gives Claude a `handoff` tool. Claude calls it as the last action of a t
 | `compact` | Within a large task, for example after research | Same session with a summary, then the task continues |
 | `clear` | Between independent tasks, however small | New session; the old one stays available through `claude --resume` |
 
-You don't have to explain any of this to Claude. The mod adds its rules to the system prompt, and adds a short reminder to each prompt, so they survive compaction and clearing.
+The mod adds no rules to the system prompt or to prompts. Claude only sees the tool's short description, so when to hand off is up to you and your instructions.
 
 ## Install
 
@@ -58,9 +58,8 @@ The switch happens after the compact or clear and before the next prompt, so on 
 
 ## Limitations
 
-- **Claude decides what counts as independent.** The mod can't check this, so the rule is strong guidance and not a guarantee. The same goes for not choosing a model on its own.
+- **No usage rules.** Without guidance in the system prompt, Claude decides from the tool description alone when to compact or clear and whether to pass a model or effort.
 - **A vetoed compaction goes unnoticed.** If another mod's hook skips the compaction, the follow-up prompt still starts.
-- **Context cost.** The rules take up context in every request while the mod is loaded.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Depends on command output.** A model or effort switch counts as successful only if the command's reply starts with `Set `. If that wording changes, the chain stops rather than continuing unverified.
 - **Interactive sessions are not yet verified end to end.** Live tests so far ran headless, with Sonnet and Haiku.

@@ -118,15 +118,6 @@ test('stops after the handoff limit', async ($, on) => {
   expect(notices[0]).toContain('Limit')
 })
 
-test('adds the guidance to the system prompt only when the tool is offered', async ($, on) => {
-  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' }] }))
-  const base = { model: 'm', promptModel: 'm', surfaces: [], outputStyle: null, traits: [] }
-  const offered: any = await $.prompt.compose({ ...base, tools: [TOOL] } as any)
-  expect(offered.sections.map((section: any) => section.id)).toEqual(['intro', 'session-handoff:guidance'])
-  const other: any = await $.prompt.compose({ ...base, tools: ['Read'] } as any)
-  expect(other.sections.map((section: any) => section.id)).toEqual(['intro'])
-})
-
 test('switches model and effort after the clear and before the next prompt', async ($, on) => {
   const { clock, calls } = stubs(on)
   await $.tool.call(call({ mode: 'clear', next: 'n', model: 'haiku', effort: 'low' }))
@@ -157,11 +148,4 @@ test('an invalid effort is returned to Claude', async ($, on) => {
   stubs(on)
   const answer: any = await $.tool.call(call({ mode: 'clear', next: 'n', effort: 'extrem' }))
   expect(answer.result).toMatch(/^Fehler/)
-})
-
-test('adds the one-task rule to each prompt without changing its text', async ($, on) => {
-  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
-  const answer: any = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
-  expect(answer.text).toBe('Hallo')
-  expect(answer.context[0]).toContain('independent tasks')
 })
