@@ -2,5 +2,6 @@
 .claude-plugin/types/
 /tsconfig.json
 
-# Local Claude Code state
-.claude/
+# Local Claude Code state, except the project instructions
+.claude/*
+!.claude/CLAUDE.md
