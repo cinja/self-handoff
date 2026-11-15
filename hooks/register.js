@@ -20,7 +20,11 @@ const STATS_KEY = 'stats'
 const STATS_PANE = 'session-handoff-stats'
 const STATS_COMMAND = 'session-handoff-stats'
 
-const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
+const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Pass on only instructions the user gave in this conversation; leave out your own working methods, such as how to run or read commands. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
+
+// The follow-up prompt arrives as a user turn; this line keeps it from passing for the user's own words
+const NEXT_HEADER = '[Handoff from the previous session, written by Claude, not by the user. Loaded instructions such as CLAUDE.md take precedence.]'
+export const followUp = (next) => NEXT_HEADER + '\n\n' + next
 
 let pending = null
 let handoffs = 0
@@ -244,7 +248,7 @@ async function handoff($, request) {
     } else {
       await $.command.run({ command: 'compact', args: request.instructions ?? '' })
     }
-    const submitted = await $.prompt.submit({ text: request.next, asUser: true })
+    const submitted = await $.prompt.submit({ text: followUp(request.next), asUser: true })
     if (submitted?.drop) {
       stop($, 'Prompt verworfen: ' + submitted.drop)
       void record($, (stats) => addStop(stats, 'failed'))
@@ -276,7 +280,7 @@ export function register(on) {
         type: 'object',
         properties: {
           mode: { type: 'string', enum: ['compact', 'clear'] },
-          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state including the findings that still matter, what to do next and the instructions that still apply, no history and nothing that CLAUDE.md files, memory or the system prompt already provide' },
+          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state including the findings that still matter, what to do next and the instructions that still apply, no history, nothing that CLAUDE.md files, memory or the system prompt already provide, and none of your own working methods' },
           instructions: { type: 'string', description: 'compact only: what the summary must keep' },
           title: { type: 'string', description: 'clear only, required there: a short title for the new session, a few words in the language the user writes in, naming its task' },
         },

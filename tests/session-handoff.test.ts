@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { addHandoff, emptyStats, normalizeStats, parseSettings, statsLines } from '../hooks/register.js'
+import { addHandoff, emptyStats, followUp, normalizeStats, parseSettings, statsLines } from '../hooks/register.js'
 
 const TOOL = 'mcp__session-handoff__session-handoff'
 const turn = (extra: object = {}) => ({
@@ -53,7 +53,7 @@ test('compact runs after the turn, then continues with next', async ($, on) => {
   expect(calls).toEqual([])
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['compact:Plan', 'submit:weiter'])
+  expect(calls).toEqual(['compact:Plan', 'submit:' + followUp('weiter')])
 })
 
 test('clear runs after the turn and logs how to resume the old session', async ($, on) => {
@@ -61,8 +61,18 @@ test('clear runs after the turn and logs how to resume the old session', async (
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:neue Aufgabe'])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('neue Aufgabe')])
   expect(logs[0]).toContain('claude --resume old-session')
+})
+
+test('the follow-up prompt says it was written by Claude, not by the user', async ($, on) => {
+  const { clock, calls } = stubs(on)
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  const submitted = calls.find((c) => c.startsWith('submit:')) ?? ''
+  expect(submitted).toStartWith('submit:[Handoff from the previous session, written by Claude, not by the user.')
+  expect(submitted).toEndWith('\n\nneue Aufgabe')
 })
 
 test('the title is trimmed before the rename', async ($, on) => {
@@ -70,7 +80,7 @@ test('the title is trimmed before the rename', async ($, on) => {
   await $.tool.call(call({ mode: 'clear', title: ' Neue Aufgabe ', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:Neue Aufgabe', 'submit:n'])
+  expect(calls).toEqual(['clear:', 'rename:Neue Aufgabe', 'submit:' + followUp('n')])
 })
 
 test('a failed rename is logged and the chain goes on', async ($, on) => {
@@ -82,7 +92,7 @@ test('a failed rename is logged and the chain goes on', async ($, on) => {
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'submit:n'])
+  expect(calls).toEqual(['clear:', 'submit:' + followUp('n')])
   expect(logs.some((log) => log.includes('Umbenennen fehlgeschlagen'))).toBe(true)
   expect(notices).toEqual([])
 })
@@ -109,7 +119,7 @@ test('a second handoff in one turn is refused and the first one stands', async (
   expect(answer.result).toMatch(/^Error/)
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:erste'])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('erste')])
 })
 
 test('an aborted turn drops the request', async ($, on) => {
@@ -130,7 +140,7 @@ test('a subagent turn neither triggers nor drops the request', async ($, on) => 
   expect(calls).toEqual([])
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:n'])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('n')])
 })
 
 test('a turn without a handoff does nothing', async ($, on) => {
