@@ -79,7 +79,7 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 
 ## Measured savings
 
-One chain so far, so this is a starting point, not an average. A refactoring in a Rust project ran with Opus 5.5 as three sessions joined by two clear handoffs, with 324 API calls in total. The sessions ended at 251k, 217k and 215k tokens of context; each new one started at about 21k.
+One chain so far, so this is a starting point, not an average. A refactoring in a Rust project ran with Opus 5.5 and an earlier version of the mod (`453e3e3`, before session titles, statistics and the findings in the follow-up prompt) as three sessions joined by two clear handoffs, with 324 API calls in total. The sessions ended at 251k, 217k and 215k tokens of context; each new one started at about 21k.
 
 | | Input tokens |
 |---|---|
@@ -91,7 +91,23 @@ The estimate assumes the continuous session takes the same steps, without the 23
 
 Compared with clearing by hand at the same points, the mod saves no tokens; it saves stepping in. Runs that stay below the minimum tokens never hand off and save nothing. Long runs gain more, but the auto-compact point caps the continuous session, so the saving levels off at roughly 70 %.
 
-The handoff may also be better than an auto-compact summary, but this has not been measured yet. Auto-compact runs at a fixed fill, often in the middle of a step, and its summary looks back over the conversation without knowing what comes next. Claude hands off at the end of a turn it chooses, and the follow-up prompt looks ahead: the current state, the findings that still matter, the next step and the instructions that still apply. In compact mode, Claude also tells the summary what it must keep. In return, whatever the follow-up prompt leaves out is gone after a clear. In the chain above, both new sessions went on with edits after 13 and 10 calls of re-reading. Comparing the two needs the same task run twice, once with the mod and once with an early auto-compact point such as `/autocompact 250k`.
+The handoff may also be better than an auto-compact summary. Auto-compact runs at a fixed fill, often in the middle of a step, and its summary looks back over the conversation without knowing what comes next. Claude hands off at the end of a turn it chooses, and the follow-up prompt looks ahead: the current state, the findings that still matter, the next step and the instructions that still apply. In compact mode, Claude also tells the summary what it must keep. In return, whatever the follow-up prompt leaves out is gone after a clear. In the chain above, both new sessions went on with edits after 13 and 10 calls of re-reading.
+
+### Compared with auto-compact
+
+The same task ran three times with the mod (`c66e128`) and three times without it, headless with Haiku 5.5 and a 200k window: a Lisp interpreter in Python, built in 40 dependent tasks and checked afterwards by 134 hidden acceptance tests. With the mod, the force threshold was 45 %; without it, `CLAUDE_CODE_AUTO_COMPACT_WINDOW=125000` put auto-compact at about the same fill, 92k to 100k.
+
+| | With the mod | Auto-compact |
+|---|---|---|
+| Acceptance tests passed | 134/134 in each run | 134/134 in each run |
+| Handoffs or compactions | 2, 2, 2 clears | 1, 1, 3 compactions |
+| API calls | 81, 53, 57 | 24, 43, 108 |
+| Input tokens | 4.65 M, 2.82 M, 2.63 M (mean 3.37 M) | 1.41 M, 2.27 M, 6.07 M (mean 3.25 M) |
+| Cost | 0.16 $, 0.17 $, 0.23 $ (mean 0.19 $) | 0.10 $, 0.10 $, 0.21 $ (mean 0.14 $) |
+
+Result quality showed no difference. Token use depended more on how Haiku split the work, 24 to 108 calls for the same task, than on the handoffs. At this size neither side used fewer input tokens, and the mod cost more, because each new session writes its context to the cache again and re-reads files. The saving above needs sessions that grow far beyond the handoff point; here the work never got past about 110k of context. One auto-compact run stopped once with a task left unticked and needed a prompt to continue; the runs with the mod went through on their own, since each clear restarts with a full task prompt.
+
+In these runs, Haiku handed off only when the force threshold told it to, never on the recommendation.
 
 ## Limitations
 
@@ -101,7 +117,9 @@ The handoff may also be better than an auto-compact summary, but this has not be
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once per crossing.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
-- **Partly verified live.** Clear handoffs ran end to end in VS Code with Opus, and headless with Sonnet and Haiku. The force threshold and compact handoffs have not yet run in an interactive session.
+- **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule. The prefix line puts the loaded instructions ahead of such copies.
+- **Auto-compact may still count a cleared session.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
+- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The current version ran clear handoffs at the force threshold headless with Haiku. It has not yet run in an interactive session.
 
 ## Security
 
