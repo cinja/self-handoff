@@ -89,7 +89,7 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings and statistics in its plugin store as two entries of fixed size, which handoffs update in place and never add to.
 
 ## Development
 
