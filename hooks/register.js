@@ -8,8 +8,8 @@ const TOOL = 'mcp__session-handoff__session-handoff'
 // Context reports: from `offset` percent on, Claude is told the fill once per `interval` points.
 // From `recommendAt` percent on, Claude is advised once to plan a handoff; from `forceAt` on,
 // Claude is told once to hand off now. -1 turns either off.
-// Both wait for the fill to reach `minTokens`, so a small window isn't handed off early; 0 turns
-// that off.
+// Both wait for the fill to reach `minTokens`, so a small window isn't handed off early; -1
+// turns that off.
 // `maxHandoffs` caps a chain; -1 means no cap.
 const SETTINGS_KEY = 'settings'
 const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
@@ -60,7 +60,7 @@ export function parseSettings(e) {
   if (!isThreshold(recommendAt)) return { error: 'Empfehlung muss eine ganze Zahl von 1 bis 100 sein, oder -1 für aus.' }
   if (!isThreshold(forceAt)) return { error: 'Erzwingen muss eine ganze Zahl von 1 bis 100 sein, oder -1 für aus.' }
   if (recommendAt !== -1 && forceAt !== -1 && forceAt <= recommendAt) return { error: 'Erzwingen muss über der Empfehlung liegen.' }
-  if (!Number.isInteger(minTokens) || minTokens < 0) return { error: 'Sockel muss eine ganze Zahl ab 0 sein; 0 heißt aus.' }
+  if (!Number.isInteger(minTokens) || (minTokens !== -1 && minTokens < 1)) return { error: 'Sockel muss eine ganze Zahl ab 1 sein, oder -1 für aus.' }
   if (!Number.isInteger(maxHandoffs) || maxHandoffs < -1) return { error: 'Max. Handoffs muss eine ganze Zahl ab 0 sein, oder -1 für unbegrenzt.' }
   return { settings: { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } }
 }
@@ -183,7 +183,7 @@ async function checkContext($) {
   }
   reportedStep = step
   // A host that reports no token count can't be held to the floor, so the percentages decide
-  const isFloorReached = context.tokens === undefined || context.tokens >= settings.minTokens
+  const isFloorReached = settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
   const isForceReached = isFloorReached && isReached(percent, settings.forceAt)
   const isForce = isForceReached && !isForced && !pending
   if (isForce) notes.push(forceText(percent))
@@ -259,7 +259,9 @@ async function handoff($, request) {
 export function register(on) {
   on('session.start', async ($, e, next) => {
     const stored = await $.store.get(SETTINGS_KEY).catch(() => undefined)
-    const { settings: parsed, error } = parseSettings({ ...DEFAULTS, ...(stored ?? {}) })
+    // Before -1, 0 turned the token floor off
+    const migrated = stored?.minTokens === 0 ? { ...stored, minTokens: -1 } : stored
+    const { settings: parsed, error } = parseSettings({ ...DEFAULTS, ...(migrated ?? {}) })
     settings = parsed ?? { ...DEFAULTS }
     if (error) $.ui.log('Gespeicherte Einstellungen sind ungültig, es gelten die Standardwerte: ' + error)
     reportedStep = -1
@@ -358,7 +360,7 @@ export function register(on) {
         Input({ key: 'forceAt', label: 'Handoff erzwingen ab (%): ', value: String(forceAt), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'forceAt', value) }),
         Text({ dimColor: true, children: off(forceAt, 'Einmalige Anweisung an Claude bei ' + forceAt + ' %, sofort zu übergeben') }),
         Input({ key: 'minTokens', label: 'Sockel (Tokens): ', value: String(minTokens), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'minTokens', value) }),
-        Text({ dimColor: true, children: (minTokens === 0 ? 'Aus' : 'Empfehlen und Erzwingen greifen erst ab ' + minTokens + ' Tokens im Kontext') + ' · 0 heißt aus' }),
+        Text({ dimColor: true, children: off(minTokens, 'Empfehlen und Erzwingen greifen erst ab ' + minTokens + ' Tokens im Kontext') }),
         Input({ key: 'maxHandoffs', label: 'Max. Handoffs in Folge: ', value: String(maxHandoffs), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'maxHandoffs', value) }),
         Text({ dimColor: true, children: maxHandoffs === -1 ? 'Unbegrenzt · -1 heißt unbegrenzt' : 'Kette stoppt nach ' + maxHandoffs + ' Handoffs · -1 heißt unbegrenzt' }),
         paneError ? Text({ color: 'red', children: paneError }) : null,

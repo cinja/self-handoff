@@ -194,7 +194,7 @@ test('a configured max stops the chain there', async ($, on) => {
 test('recommends a handoff once, and again after the fill dropped below the threshold', async ($, on) => {
   let percent = 0
   on('session.usage', () => usage(percent))
-  on('store.get', () => ({ value: { minTokens: 0 } }))
+  on('store.get', () => ({ value: { minTokens: -1 } }))
   startStubs(on)
   readStub(on)
   await $.session.start({ cwd: '.' } as any)
@@ -277,21 +277,32 @@ test('a failed command stops the chain and names the prompt that did not start',
 const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
 
 test('settings parse from the strings a field holds', () => {
-  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '0', maxHandoffs: '3' }
-  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: 0, maxHandoffs: 3 })
+  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '-1', maxHandoffs: '3' }
+  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: -1, maxHandoffs: 3 })
 })
 
 test('settings out of range, empty or not whole numbers are refused', () => {
   const bad = [
     { offset: '' }, { offset: 101 }, { interval: 0 }, { interval: '2.5' },
     { recommendAt: 0 }, { forceAt: 101 }, { forceAt: 20 }, { recommendAt: 40 },
-    { minTokens: -1 }, { minTokens: ' ' }, { maxHandoffs: -2 }, { maxHandoffs: 'x' },
+    { minTokens: 0 }, { minTokens: -2 }, { minTokens: ' ' }, { maxHandoffs: -2 }, { maxHandoffs: 'x' },
   ]
   for (const change of bad) {
     const parsed = parseSettings({ ...valid, ...change })
     expect(parsed.settings).toBeUndefined()
     expect(typeof parsed.error).toBe('string')
   }
+})
+
+test('a stored token floor of 0 still turns the floor off', async ($, on) => {
+  const { logs } = stubs(on)
+  on('store.get', () => ({ value: { minTokens: 0 } }))
+  on('session.usage', () => usage(25, 1000))
+  startStubs(on)
+  readStub(on)
+  await $.session.start({ cwd: '.' } as any)
+  expect(logs).toEqual([])
+  expect(advice(await $.tool.call(read))).toContain('Plan a session handoff')
 })
 
 test('invalid stored settings fall back to the defaults and say so', async ($, on) => {
