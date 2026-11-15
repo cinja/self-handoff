@@ -19,6 +19,8 @@ const COMMAND = 'handoff-settings'
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state, what to do next, and the instructions from the user that still apply, without the history of how you got there. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
 let pending = null
+// The title of the session a clear starts, taken by its SessionStart hook
+let nextTitle = null
 let handoffs = 0
 let settings = { ...DEFAULTS }
 let reportedStep = -1
@@ -108,7 +110,9 @@ export function parseRequest(e) {
   if (e.mode !== 'compact' && e.mode !== 'clear') return { error: 'mode must be "compact" or "clear".' }
   if (typeof e.next !== 'string' || !e.next.trim()) return { error: 'next must not be empty.' }
   if (e.mode === 'clear' && e.instructions) return { error: 'instructions applies only to mode "compact".' }
-  return { request: { mode: e.mode, next: e.next, instructions: e.instructions } }
+  if (e.mode === 'compact' && e.title !== undefined) return { error: 'title applies only to mode "clear".' }
+  if (e.mode === 'clear' && (typeof e.title !== 'string' || !e.title.trim())) return { error: 'mode "clear" needs a title for the new session.' }
+  return { request: { mode: e.mode, next: e.next, instructions: e.instructions, title: e.title?.trim() } }
 }
 
 // notify alone is invisible without a terminal, so the reason also goes to the transcript
@@ -121,6 +125,7 @@ async function handoff($, request) {
   try {
     if (request.mode === 'clear') {
       const previous = await $.session.id()
+      nextTitle = request.title
       await $.command.run({ command: 'clear' })
       $.ui.log('Neue Session gestartet. Vorherige Session: claude --resume ' + previous)
     } else {
@@ -129,6 +134,8 @@ async function handoff($, request) {
     const submitted = await $.prompt.submit({ text: request.next, asUser: true })
     if (submitted?.drop) stop($, 'Prompt verworfen: ' + submitted.drop)
   } catch (error) {
+    // A title left over would name the next session the person clears by hand
+    nextTitle = null
     // After a clear this prompt exists nowhere else, so the user must be able to restart it
     stop($, String(error?.message ?? error) + ' | Nicht gestarteter Prompt: ' + request.next)
   }
@@ -152,6 +159,7 @@ export function register(on) {
           mode: { type: 'string', enum: ['compact', 'clear'] },
           next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state, what to do next and the instructions that still apply, no history' },
           instructions: { type: 'string', description: 'compact only: what the summary must keep' },
+          title: { type: 'string', description: 'clear only, required there: a short title for the new session, a few words in the language the user writes in, naming its task' },
         },
         required: ['mode', 'next'],
       },
@@ -160,6 +168,15 @@ export function register(on) {
     // The settings pane is optional; a failure here must not cost the tool
     await $.command.register({ name: COMMAND, description: 'Kontextmeldungen und Handoff-Schwellwerte einstellen', immediate: true }).catch(() => undefined)
     return next(e)
+  })
+
+  // A session started without a typed prompt gets no title of its own and would be hard to find
+  on('classic.SessionStart', async ($, e, next) => {
+    const result = await next(e)
+    if (e.source !== 'clear' || !nextTitle) return result
+    const sessionTitle = nextTitle
+    nextTitle = null
+    return { ...result, sessionTitle }
   })
 
   // Main-session tool results and prompts carry the notes

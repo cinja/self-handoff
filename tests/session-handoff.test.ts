@@ -17,6 +17,7 @@ function stubs(on: any, fail: { run?: () => never; submit?: () => object } = {})
   const logs: string[] = []
   const notices: string[] = []
   on('turn.complete', () => ({ text: '' }))
+  on('classic.SessionStart', () => ({}))
   on('session.id', () => ({ value: 'old-session' }))
   on('command.run', ($: any, e: any) => {
     fail.run?.()
@@ -58,16 +59,29 @@ test('compact runs after the turn, then continues with next', async ($, on) => {
 
 test('clear runs after the turn and logs how to resume the old session', async ($, on) => {
   const { clock, calls, logs } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', next: 'neue Aufgabe' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual(['clear:', 'submit:neue Aufgabe'])
   expect(logs[0]).toContain('claude --resume old-session')
 })
 
+test('the session a clear starts gets the title, and only that one', async ($, on) => {
+  const { clock } = stubs(on)
+  await $.tool.call(call({ mode: 'clear', title: ' Dialog-Warteschlange ', next: 'n' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect((await $.classic.SessionStart({ source: 'startup' } as any)).sessionTitle).toBeUndefined()
+  expect((await $.classic.SessionStart({ source: 'clear' } as any)).sessionTitle).toBe('Dialog-Warteschlange')
+  expect((await $.classic.SessionStart({ source: 'clear' } as any)).sessionTitle).toBeUndefined()
+})
+
 test('invalid input is returned to Claude and records nothing', async ($, on) => {
   const { clock, calls } = stubs(on)
-  const inputs = [{ mode: 'x', next: 'n' }, { mode: 'clear', next: ' ' }, { mode: 'clear', next: 'n', instructions: 'i' }]
+  const inputs = [
+    { mode: 'x', next: 'n' }, { mode: 'clear', title: 'T', next: ' ' }, { mode: 'clear', title: 'T', next: 'n', instructions: 'i' },
+    { mode: 'clear', next: 'n' }, { mode: 'clear', title: ' ', next: 'n' }, { mode: 'compact', title: 'T', next: 'n' },
+  ]
   for (const input of inputs) {
     const answer: any = await $.tool.call(call(input))
     expect(answer.result).toMatch(/^Error/)
@@ -79,8 +93,8 @@ test('invalid input is returned to Claude and records nothing', async ($, on) =>
 
 test('a second handoff in one turn is refused and the first one stands', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', next: 'erste' }))
-  const answer: any = await $.tool.call(call({ mode: 'clear', next: 'zweite' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'erste' }))
+  const answer: any = await $.tool.call(call({ mode: 'clear', title: 'T', next: 'zweite' }))
   expect(answer.result).toMatch(/^Error/)
   await $.turn.complete(turn())
   await clock.settle()
@@ -89,7 +103,7 @@ test('a second handoff in one turn is refused and the first one stands', async (
 
 test('an aborted turn drops the request', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', next: 'n' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
   await $.turn.complete(turn({ isAborted: true }))
   await clock.settle()
   await $.turn.complete(turn())
@@ -99,7 +113,7 @@ test('an aborted turn drops the request', async ($, on) => {
 
 test('a subagent turn neither triggers nor drops the request', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', next: 'n' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
   await $.turn.complete(turn({ agentId: 'a1' }))
   await clock.settle()
   expect(calls).toEqual([])
@@ -223,7 +237,7 @@ test('without a token count the percentages decide alone', async ($, on) => {
 test('a pending handoff holds back the instruction to hand off', async ($, on) => {
   on('session.usage', () => usage(85))
   readStub(on)
-  await $.tool.call(call({ mode: 'clear', next: 'n' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
   expect(advice(await $.tool.call(read))).toBeUndefined()
 })
 
@@ -241,12 +255,13 @@ test('a failed command stops the chain and names the prompt that did not start',
       throw new Error('kaputt')
     },
   })
-  await $.tool.call(call({ mode: 'clear', next: 'neue Aufgabe' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual([])
   expect(notices[0]).toContain('Nicht gestarteter Prompt: neue Aufgabe')
   expect(logs[0]).toBe(notices[0])
+  expect((await $.classic.SessionStart({ source: 'clear' } as any)).sessionTitle).toBeUndefined()
 })
 
 const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }

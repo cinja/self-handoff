@@ -8,7 +8,7 @@ The mod gives Claude a `handoff` tool. Claude calls it as the last action of a t
 
 | Mode | Used for | Result |
 |---|---|---|
-| `clear` | The default: the follow-up prompt carries all the next session needs | New session; the old one stays available through `claude --resume` |
+| `clear` | The default: the follow-up prompt carries all the next session needs | New session with the title Claude gave it; the old one stays available through `claude --resume` |
 | `compact` | Only when that doesn't fit into the follow-up prompt, such as long instructions that exist only in the conversation | Same session with a summary, then the work continues |
 
 The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state, the next step and the instructions that still apply, without history. Context reports and thresholds (below) tell Claude when it's time.
@@ -36,7 +36,7 @@ Give Claude a task list as usual:
 Work through the tasks in tasks.md one after the other.
 ```
 
-Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID.
+Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, so the sessions of a chain can be told apart in the session history.
 
 ### Context reports
 
@@ -73,7 +73,8 @@ Run `/handoff-settings` to open a pane with these values. They are kept between 
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once per crossing.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
-- **Interactive sessions are not yet verified end to end.** Live tests so far ran headless, with Sonnet and Haiku.
+- **Titles only come with a clear.** A compacted session keeps its title.
+- **Partly verified live.** Clear handoffs ran end to end in VS Code with Opus, and headless with Sonnet and Haiku. The force threshold and compact handoffs have not yet run in an interactive session.
 
 ## Security
 
