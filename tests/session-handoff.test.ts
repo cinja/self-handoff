@@ -311,7 +311,7 @@ test('the pane saves a valid value and shows why an invalid one is refused', asy
     saved.push(e.value)
     return { value: undefined }
   })
-  const ui: any = await $.ui.mount({ plugin: 'session-handoff', surface: 'terminal', component: 'Pane', requestId: 'handoff-settings', props: {} } as any)
+  const ui: any = await $.ui.mount({ plugin: 'session-handoff', surface: 'terminal', component: 'Pane', requestId: 'session-handoff-settings', props: {} } as any)
   await $.ui.input({ plugin: 'session-handoff', key: 'forceAt', text: '60' })
   expect(saved).toEqual([{ ...valid, forceAt: 60 }])
   expect((await ui.find({ key: 'forceAt' }))?.text).toContain('60')
@@ -389,7 +389,7 @@ test('the stats pane shows the totals and resets them on a second press', async 
   const saved = statsStore(on, { clear: 4 })
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
-  const ui: any = await $.ui.mount({ plugin: 'session-handoff', surface: 'terminal', component: 'Pane', requestId: 'handoff-stats', props: {} } as any)
+  const ui: any = await $.ui.mount({ plugin: 'session-handoff', surface: 'terminal', component: 'Pane', requestId: 'session-handoff-stats', props: {} } as any)
   expect(await ui.find({ type: 'Text', text: 'Handoffs: 4 (clear 4, compact 0)' })).toBeDefined()
   await $.ui.press({ plugin: 'session-handoff', key: 'reset' })
   expect(saved).toEqual([])

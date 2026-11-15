@@ -48,7 +48,7 @@ Both thresholds wait until the context holds a minimum number of tokens, so a sm
 
 ### Settings
 
-Run `/handoff-settings` to open a pane with these values. They are kept between sessions.
+Run `/session-handoff-settings` to open a pane with these values. They are kept between sessions.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -61,7 +61,7 @@ Run `/handoff-settings` to open a pane with these values. They are kept between 
 
 ### Statistics
 
-Run `/handoff-stats` to open a pane with statistics, as totals over all sessions and for the current or last chain:
+Run `/session-handoff-stats` to open a pane with statistics, as totals over all sessions and for the current or last chain:
 
 - handoffs by mode, and chains stopped by Esc, by the handoff limit or by an error
 - the cause: Claude on its own, after the recommendation, or after the instruction to hand off
@@ -73,7 +73,7 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 ## Safeguards
 
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
-- A chain has no limit by default, so only Esc stops it. Set a maximum of consecutive handoffs in `/handoff-settings`.
+- A chain has no limit by default, so only Esc stops it. Set a maximum of consecutive handoffs in `/session-handoff-settings`.
 - If the follow-up prompt can't start or the handoff limit is reached, the chain stops. The message contains the prompt that didn't start.
 - Subagents can't call `handoff`.
 

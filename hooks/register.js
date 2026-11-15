@@ -13,12 +13,12 @@ const TOOL = 'mcp__session-handoff__handoff'
 // `maxHandoffs` caps a chain; -1 means no cap.
 const SETTINGS_KEY = 'settings'
 const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
-const PANE = 'handoff-settings'
-const COMMAND = 'handoff-settings'
+const PANE = 'session-handoff-settings'
+const COMMAND = 'session-handoff-settings'
 // Statistics: totals over all sessions in the store, the current chain in memory only
 const STATS_KEY = 'stats'
-const STATS_PANE = 'handoff-stats'
-const STATS_COMMAND = 'handoff-stats'
+const STATS_PANE = 'session-handoff-stats'
+const STATS_COMMAND = 'session-handoff-stats'
 
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state, what to do next, and the instructions from the user that still apply, without the history of how you got there. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
