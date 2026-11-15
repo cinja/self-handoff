@@ -258,7 +258,8 @@ async function handoff($, request) {
     } else {
       await $.command.run({ command: 'compact', args: request.instructions ?? '' })
     }
-    const submitted = await $.prompt.submit({ text: followUp(request.next), asUser: true })
+    // Framed as the plugin's message, so Claude doesn't read its own handoff as the user's words
+    const submitted = await $.prompt.submit({ text: followUp(request.next) })
     if (submitted?.drop) {
       stop($, 'Prompt verworfen: ' + submitted.drop)
       void record($, (stats) => addStop(stats, 'failed'))
