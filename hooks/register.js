@@ -15,6 +15,10 @@ const SETTINGS_KEY = 'settings'
 const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
 const PANE = 'handoff-settings'
 const COMMAND = 'handoff-settings'
+// Statistics: totals over all sessions in the store, the current chain in memory only
+const STATS_KEY = 'stats'
+const STATS_PANE = 'handoff-stats'
+const STATS_COMMAND = 'handoff-stats'
 
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state, what to do next, and the instructions from the user that still apply, without the history of how you got there. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
@@ -25,6 +29,11 @@ let reportedStep = -1
 let isRecommended = false
 let isForced = false
 let paneError = null
+let chain = emptyStats()
+let total = emptyStats()
+// Since the first threshold note: the tokens then and the tool calls after it
+let advice = null
+let isResetArmed = false
 
 const recommendText = (percent) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call handoff before the context fills further.'
 const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call handoff.'
@@ -58,6 +67,104 @@ export function parseSettings(e) {
 
 const isReached = (percent, threshold) => threshold !== -1 && typeof percent === 'number' && percent >= threshold
 
+// Declared as functions, because the module state above is built from them before this line runs
+function emptyRange() {
+  return { count: 0, sum: 0, min: null, max: null }
+}
+
+export function emptyStats() {
+  return {
+    clear: 0,
+    compact: 0,
+    cause: { own: 0, recommended: 0, forced: 0 },
+    stops: { aborted: 0, limit: 0, failed: 0 },
+    percent: emptyRange(),
+    tokens: emptyRange(),
+    delayTokens: emptyRange(),
+    delayCalls: emptyRange(),
+  }
+}
+
+// Stored stats from an older version or edited by hand fall back field by field
+const mergeNumbers = (template, value) => Object.fromEntries(Object.entries(template).map(([key, fallback]) => {
+  const field = value?.[key]
+  if (fallback !== null && typeof fallback === 'object') return [key, mergeNumbers(fallback, field)]
+  return [key, Number.isFinite(field) ? field : fallback]
+}))
+
+export const normalizeStats = (stored) => mergeNumbers(emptyStats(), stored)
+
+function addValue(range, value) {
+  if (!Number.isFinite(value)) return
+  range.count++
+  range.sum += value
+  range.min = range.min === null ? value : Math.min(range.min, value)
+  range.max = range.max === null ? value : Math.max(range.max, value)
+}
+
+export function addHandoff(stats, { mode, cause, percent, tokens, delay }) {
+  stats[mode]++
+  stats.cause[cause]++
+  addValue(stats.percent, percent)
+  addValue(stats.tokens, tokens)
+  if (delay) {
+    addValue(stats.delayTokens, delay.tokens)
+    addValue(stats.delayCalls, delay.calls)
+  }
+}
+
+export function addStop(stats, reason) {
+  stats.stops[reason]++
+}
+
+const grouped = (value) => String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+const spread = (range, unit) => (range.count ? 'Ø ' + grouped(range.sum / range.count) + unit + ' (' + grouped(range.min) + '–' + grouped(range.max) + unit + ')' : '–')
+
+// The lines the stats pane shows for one set of stats
+export function statsLines(stats) {
+  const { cause, stops } = stats
+  return [
+    'Handoffs: ' + (stats.clear + stats.compact) + ' (clear ' + stats.clear + ', compact ' + stats.compact + ')',
+    'Anlass: ' + cause.own + ' von selbst, ' + cause.recommended + ' nach Empfehlung, ' + cause.forced + ' nach Anweisung',
+    'Kette gestoppt: ' + stops.aborted + ' per Esc, ' + stops.limit + ' durch Limit, ' + stops.failed + ' durch Fehler',
+    'Kontext beim Handoff: ' + spread(stats.percent, ' %') + ', ' + spread(stats.tokens, ' Tokens'),
+    'Nach dem ersten Hinweis: ' + spread(stats.delayTokens, ' Tokens') + ', ' + spread(stats.delayCalls, ' Tool-Calls'),
+  ]
+}
+
+const redraw = ($) => {
+  try {
+    $.ui.invalidate('ui.render')
+  } catch {
+    // No pane to redraw
+  }
+}
+
+// Stats never cost a handoff, so every failure here is swallowed
+async function record($, update) {
+  update(chain)
+  const missing = Symbol('missing')
+  const stored = await $.store.get(STATS_KEY).catch(() => missing)
+  // Other sessions write the totals too, so the update goes onto the stored ones
+  if (stored !== missing) total = normalizeStats(stored)
+  update(total)
+  await $.store.set(STATS_KEY, total).catch(() => undefined)
+  redraw($)
+}
+
+async function loadTotal($) {
+  const stored = await $.store.get(STATS_KEY).catch(() => undefined)
+  if (stored !== undefined) total = normalizeStats(stored)
+}
+
+async function resetStats($) {
+  isResetArmed = false
+  chain = emptyStats()
+  total = emptyStats()
+  await $.store.set(STATS_KEY, total).catch(() => undefined)
+  redraw($)
+}
+
 // Reads the fill once and returns the notes Claude gets with a tool result or a prompt.
 // Each stage fires once and rearms when the fill drops below it, as after a compact.
 async function checkContext($) {
@@ -86,6 +193,9 @@ async function checkContext($) {
   const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
   if (isRecommend) notes.push(recommendText(percent))
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
+  if ((isRecommend || isForce) && !advice) advice = { tokens: context.tokens, calls: 0 }
+  // Once the fill dropped below both thresholds, a later note starts a new delay
+  if (!isRecommended && !isForced) advice = null
   return notes
 }
 
@@ -135,8 +245,12 @@ async function handoff($, request) {
       await $.command.run({ command: 'compact', args: request.instructions ?? '' })
     }
     const submitted = await $.prompt.submit({ text: request.next, asUser: true })
-    if (submitted?.drop) stop($, 'Prompt verworfen: ' + submitted.drop)
+    if (submitted?.drop) {
+      stop($, 'Prompt verworfen: ' + submitted.drop)
+      void record($, (stats) => addStop(stats, 'failed'))
+    }
   } catch (error) {
+    void record($, (stats) => addStop(stats, 'failed'))
     // After a clear this prompt exists nowhere else, so the user must be able to restart it
     stop($, String(error?.message ?? error) + ' | Nicht gestarteter Prompt: ' + request.next)
   }
@@ -151,6 +265,8 @@ export function register(on) {
     reportedStep = -1
     isRecommended = false
     isForced = false
+    advice = null
+    await loadTotal($)
     await $.tool.register({
       name: 'handoff',
       description: DESCRIPTION,
@@ -168,6 +284,7 @@ export function register(on) {
     })
     // The settings pane is optional; a failure here must not cost the tool
     await $.command.register({ name: COMMAND, description: 'Kontextmeldungen und Handoff-Schwellwerte einstellen', immediate: true }).catch(() => undefined)
+    await $.command.register({ name: STATS_COMMAND, description: 'Statistik der Handoffs anzeigen', immediate: true }).catch(() => undefined)
     return next(e)
   })
 
@@ -175,6 +292,7 @@ export function register(on) {
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined || result.deny !== undefined || e.tool === TOOL) return result
+    if (advice) advice.calls++
     const notes = await checkContext($)
     return notes.length ? { ...result, context: [...(result.context ?? []), ...notes] } : result
   })
@@ -188,6 +306,39 @@ export function register(on) {
     paneError = null
     await $.ui.open({ id: PANE, title: 'Session Handoff', focus: true, closeOnEscape: true })
     return { text: undefined }
+  })
+
+  on('command.run', { command: STATS_COMMAND }, async ($) => {
+    isResetArmed = false
+    await loadTotal($)
+    await $.ui.open({ id: STATS_PANE, title: 'Handoff-Statistik', focus: true, closeOnEscape: true })
+    return { text: undefined }
+  })
+
+  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
+    if (e.requestId !== STATS_PANE) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const isChainEmpty = chain.clear + chain.compact + chain.stops.aborted + chain.stops.limit + chain.stops.failed === 0
+    const section = (title, lines) => [Text({ bold: true, children: title }), ...lines.map((line) => Text({ children: line }))]
+    return Box({
+      flexDirection: 'column',
+      children: [
+        ...section('Gesamt', statsLines(total)),
+        Text({ children: ' ' }),
+        ...section('Aktuelle oder letzte Kette', isChainEmpty ? ['Noch keine Kette seit dem Start von Claude Code.'] : statsLines(chain)),
+        Text({ children: ' ' }),
+        Button({
+          key: 'reset',
+          label: isResetArmed ? 'Wirklich zurücksetzen?' : 'Zurücksetzen',
+          onPress: () => {
+            if (isResetArmed) return resetStats($)
+            isResetArmed = true
+            redraw($)
+          },
+        }),
+        Text({ dimColor: true, children: 'Hinweis heißt die erste Empfehlung oder Anweisung zum Übergeben · Esc schließt' }),
+      ],
+    })
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
@@ -222,6 +373,15 @@ export function register(on) {
     const { request, error } = parseRequest(e)
     if (error) return { result: 'Error: ' + error }
     pending = request
+    const context = await $.session.usage().then((usage) => usage.context).catch(() => undefined)
+    const delayTokens = context?.tokens !== undefined && advice?.tokens !== undefined ? context.tokens - advice.tokens : undefined
+    request.measure = {
+      mode: request.mode,
+      cause: isForced ? 'forced' : isRecommended ? 'recommended' : 'own',
+      percent: context?.percent,
+      tokens: context?.tokens,
+      delay: advice ? { tokens: delayTokens, calls: advice.calls } : null,
+    }
     return { result: 'Recorded. End your turn now without further tool calls.' }
   })
 
@@ -232,14 +392,18 @@ export function register(on) {
     pending = null
     // An interrupted turn drops the request, so Esc reliably stops the chain
     if (e.isAborted || !request) {
+      if (request) void record($, (stats) => addStop(stats, 'aborted'))
       handoffs = 0
       return result
     }
+    if (handoffs === 0) chain = emptyStats()
     if (++handoffs > settings.maxHandoffs && settings.maxHandoffs !== -1) {
       handoffs = 0
       stop($, 'Limit von ' + settings.maxHandoffs + ' Durchläufen erreicht | Nicht gestarteter Prompt: ' + request.next)
+      void record($, (stats) => addStop(stats, 'limit'))
       return result
     }
+    void record($, (stats) => addHandoff(stats, request.measure))
     // Run after this hook returns: both commands wait for an idle session
     $.clock.after(0, () => handoff($, request))
     return result

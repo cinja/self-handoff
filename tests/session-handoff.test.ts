@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { parseSettings } from '../hooks/register.js'
+import { addHandoff, emptyStats, normalizeStats, parseSettings, statsLines } from '../hooks/register.js'
 
 const TOOL = 'mcp__session-handoff__handoff'
 const turn = (extra: object = {}) => ({
@@ -318,4 +318,81 @@ test('the pane saves a valid value and shows why an invalid one is refused', asy
   await $.ui.input({ plugin: 'session-handoff', key: 'forceAt', text: '10' })
   expect(saved.length).toBe(1)
   expect(await ui.find({ type: 'Text', text: 'Erzwingen muss über der Empfehlung liegen.' })).toBeDefined()
+})
+
+const statsStore = (on: any, stored: object | undefined = undefined) => {
+  const saved: any[] = []
+  on('store.get', () => ({ value: stored }))
+  on('store.set', ($: any, e: any) => {
+    saved.push(structuredClone(e.value))
+    return { value: undefined }
+  })
+  return saved
+}
+
+test('stats lines read a dash where nothing was measured', () => {
+  const stats = emptyStats()
+  expect(statsLines(stats)[0]).toBe('Handoffs: 0 (clear 0, compact 0)')
+  expect(statsLines(stats)[3]).toBe('Kontext beim Handoff: –, –')
+  addHandoff(stats, { mode: 'clear', cause: 'own', percent: 20, tokens: 200000, delay: null })
+  addHandoff(stats, { mode: 'clear', cause: 'own', percent: 25, tokens: 250000, delay: null })
+  expect(statsLines(stats)[3]).toBe('Kontext beim Handoff: Ø 23 % (20–25 %), Ø 225.000 Tokens (200.000–250.000 Tokens)')
+})
+
+test('stored stats of another shape fall back field by field', () => {
+  const stats = normalizeStats({ clear: 3, cause: { own: 'x' }, percent: null })
+  expect(stats.clear).toBe(3)
+  expect(stats.cause.own).toBe(0)
+  expect(stats.percent).toEqual({ count: 0, sum: 0, min: null, max: null })
+})
+
+test('a handoff records its cause, its fill and the delay since the recommendation', async ($, on) => {
+  const { clock } = stubs(on)
+  const saved = statsStore(on)
+  let tokens = 200000
+  on('session.usage', () => usage(tokens / 10000, tokens))
+  readStub(on)
+  for (let i = 0; i < 3; i++) await $.tool.call(read)
+  tokens = 220000
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  const stats = saved.at(-1)
+  expect(stats.clear).toBe(1)
+  expect(stats.cause).toEqual({ own: 0, recommended: 1, forced: 0 })
+  expect(stats.tokens.sum).toBe(220000)
+  expect(stats.delayTokens.sum).toBe(20000)
+  expect(stats.delayCalls.sum).toBe(2)
+})
+
+test('the totals add to what other sessions stored', async ($, on) => {
+  const { clock } = stubs(on)
+  const saved = statsStore(on, { compact: 5 })
+  await $.tool.call(call({ mode: 'compact', next: 'n' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(saved.at(-1).compact).toBe(6)
+  expect(saved.at(-1).cause.own).toBe(1)
+})
+
+test('an aborted handoff counts as a stopped chain', async ($, on) => {
+  const { clock } = stubs(on)
+  const saved = statsStore(on)
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
+  await $.turn.complete(turn({ isAborted: true }))
+  await clock.settle()
+  expect(saved.at(-1).stops.aborted).toBe(1)
+  expect(saved.at(-1).clear).toBe(0)
+})
+
+test('the stats pane shows the totals and resets them on a second press', async ($, on) => {
+  const saved = statsStore(on, { clear: 4 })
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
+  const ui: any = await $.ui.mount({ plugin: 'session-handoff', surface: 'terminal', component: 'Pane', requestId: 'handoff-stats', props: {} } as any)
+  expect(await ui.find({ type: 'Text', text: 'Handoffs: 4 (clear 4, compact 0)' })).toBeDefined()
+  await $.ui.press({ plugin: 'session-handoff', key: 'reset' })
+  expect(saved).toEqual([])
+  await $.ui.press({ plugin: 'session-handoff', key: 'reset' })
+  expect(saved.at(-1)).toEqual(emptyStats())
 })

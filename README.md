@@ -59,6 +59,17 @@ Run `/handoff-settings` to open a pane with these values. They are kept between 
 | Minimum tokens | 160000 | Tokens the context must hold before either threshold applies; 0 turns it off |
 | Max handoffs | -1 | Consecutive handoffs before the chain stops; -1 means no limit |
 
+### Statistics
+
+Run `/handoff-stats` to open a pane with statistics, as totals over all sessions and for the current or last chain:
+
+- handoffs by mode, and chains stopped by Esc, by the handoff limit or by an error
+- the cause: Claude on its own, after the recommendation, or after the instruction to hand off
+- the context fill in percent and tokens at the handoff call: average, minimum and maximum
+- the delay after the first threshold note: tokens and tool calls until the handoff
+
+The totals are kept between sessions; the chain's stats last until Claude Code exits. Press the reset button twice to clear both.
+
 ## Safeguards
 
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
