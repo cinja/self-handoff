@@ -11,16 +11,15 @@ const turn = (extra: object = {}) => ({
   ...extra,
 })
 
-function stubs(on: any, fail: { run?: () => never; submit?: () => object } = {}) {
+function stubs(on: any, fail: { run?: (command: string) => void; submit?: () => object } = {}) {
   const clock = mock.clock(on)
   const calls: string[] = []
   const logs: string[] = []
   const notices: string[] = []
   on('turn.complete', () => ({ text: '' }))
-  on('classic.SessionStart', () => ({}))
   on('session.id', () => ({ value: 'old-session' }))
   on('command.run', ($: any, e: any) => {
-    fail.run?.()
+    fail.run?.(e.command)
     calls.push(e.command + ':' + (e.args ?? ''))
     return { text: '' }
   })
@@ -62,25 +61,40 @@ test('clear runs after the turn and logs how to resume the old session', async (
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'submit:neue Aufgabe'])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:neue Aufgabe'])
   expect(logs[0]).toContain('claude --resume old-session')
 })
 
-test('the session a clear starts gets the title, and only that one', async ($, on) => {
-  const { clock } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: ' Dialog-Warteschlange ', next: 'n' }))
+test('a compact renames the session only when given a title', async ($, on) => {
+  const { clock, calls } = stubs(on)
+  await $.tool.call(call({ mode: 'compact', next: 'a' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect((await $.classic.SessionStart({ source: 'startup' } as any)).sessionTitle).toBeUndefined()
-  expect((await $.classic.SessionStart({ source: 'clear' } as any)).sessionTitle).toBe('Dialog-Warteschlange')
-  expect((await $.classic.SessionStart({ source: 'clear' } as any)).sessionTitle).toBeUndefined()
+  await $.tool.call(call({ mode: 'compact', title: ' Neue Aufgabe ', next: 'b' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls).toEqual(['compact:', 'submit:a', 'compact:', 'rename:Neue Aufgabe', 'submit:b'])
+})
+
+test('a failed rename is logged and the chain goes on', async ($, on) => {
+  const { clock, calls, logs, notices } = stubs(on, {
+    run: (command) => {
+      if (command === 'rename') throw new Error('kaputt')
+    },
+  })
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls).toEqual(['clear:', 'submit:n'])
+  expect(logs.some((log) => log.includes('Umbenennen fehlgeschlagen'))).toBe(true)
+  expect(notices).toEqual([])
 })
 
 test('invalid input is returned to Claude and records nothing', async ($, on) => {
   const { clock, calls } = stubs(on)
   const inputs = [
     { mode: 'x', next: 'n' }, { mode: 'clear', title: 'T', next: ' ' }, { mode: 'clear', title: 'T', next: 'n', instructions: 'i' },
-    { mode: 'clear', next: 'n' }, { mode: 'clear', title: ' ', next: 'n' }, { mode: 'compact', title: 'T', next: 'n' },
+    { mode: 'clear', next: 'n' }, { mode: 'clear', title: ' ', next: 'n' }, { mode: 'compact', title: 5, next: 'n' },
   ]
   for (const input of inputs) {
     const answer: any = await $.tool.call(call(input))
@@ -98,7 +112,7 @@ test('a second handoff in one turn is refused and the first one stands', async (
   expect(answer.result).toMatch(/^Error/)
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'submit:erste'])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:erste'])
 })
 
 test('an aborted turn drops the request', async ($, on) => {
@@ -119,7 +133,7 @@ test('a subagent turn neither triggers nor drops the request', async ($, on) => 
   expect(calls).toEqual([])
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'submit:n'])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:n'])
 })
 
 test('a turn without a handoff does nothing', async ($, on) => {
@@ -261,7 +275,6 @@ test('a failed command stops the chain and names the prompt that did not start',
   expect(calls).toEqual([])
   expect(notices[0]).toContain('Nicht gestarteter Prompt: neue Aufgabe')
   expect(logs[0]).toBe(notices[0])
-  expect((await $.classic.SessionStart({ source: 'clear' } as any)).sessionTitle).toBeUndefined()
 })
 
 const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
