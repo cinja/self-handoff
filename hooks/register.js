@@ -108,8 +108,9 @@ export function parseRequest(e) {
   if (e.mode !== 'compact' && e.mode !== 'clear') return { error: 'mode must be "compact" or "clear".' }
   if (typeof e.next !== 'string' || !e.next.trim()) return { error: 'next must not be empty.' }
   if (e.mode === 'clear' && e.instructions) return { error: 'instructions applies only to mode "compact".' }
-  if (e.mode === 'clear' && e.title === undefined) return { error: 'mode "clear" needs a title for the new session.' }
-  if (e.title !== undefined && (typeof e.title !== 'string' || !e.title.trim())) return { error: 'title must not be empty.' }
+  // A compacted session is still the same one and keeps its name
+  if (e.mode === 'compact' && e.title !== undefined) return { error: 'title applies only to mode "clear".' }
+  if (e.mode === 'clear' && (typeof e.title !== 'string' || !e.title.trim())) return { error: 'mode "clear" needs a title for the new session.' }
   return { request: { mode: e.mode, next: e.next, instructions: e.instructions, title: e.title?.trim() } }
 }
 
@@ -125,15 +126,13 @@ async function handoff($, request) {
       const previous = await $.session.id()
       await $.command.run({ command: 'clear' })
       $.ui.log('Neue Session gestartet. Vorherige Session: claude --resume ' + previous)
-    } else {
-      await $.command.run({ command: 'compact', args: request.instructions ?? '' })
-    }
-    // A session started without a typed prompt gets no title of its own and would be hard to find
-    if (request.title) {
-      // A missing title costs only findability, so the chain goes on without it
+      // A session started without a typed prompt gets no title of its own and would be hard to find.
+      // A missing title costs only findability, so the chain goes on without it.
       await $.command.run({ command: 'rename', args: request.title }).catch((error) => {
         $.ui.log('Umbenennen fehlgeschlagen: ' + String(error?.message ?? error))
       })
+    } else {
+      await $.command.run({ command: 'compact', args: request.instructions ?? '' })
     }
     const submitted = await $.prompt.submit({ text: request.next, asUser: true })
     if (submitted?.drop) stop($, 'Prompt verworfen: ' + submitted.drop)
@@ -161,7 +160,7 @@ export function register(on) {
           mode: { type: 'string', enum: ['compact', 'clear'] },
           next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state, what to do next and the instructions that still apply, no history' },
           instructions: { type: 'string', description: 'compact only: what the summary must keep' },
-          title: { type: 'string', description: 'Required for clear, optional for compact when the task changes: a short title for the session, a few words in the language the user writes in, naming its task' },
+          title: { type: 'string', description: 'clear only, required there: a short title for the new session, a few words in the language the user writes in, naming its task' },
         },
         required: ['mode', 'next'],
       },

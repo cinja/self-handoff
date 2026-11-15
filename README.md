@@ -36,7 +36,7 @@ Give Claude a task list as usual:
 Work through the tasks in tasks.md one after the other.
 ```
 
-Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, which the mod sets with `/rename`, so the sessions of a chain can be told apart in the session history. A compact that changes the task can rename the session too.
+Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, which the mod sets with `/rename`, so the sessions of a chain can be told apart in the session history.
 
 ### Context reports
 

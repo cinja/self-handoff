@@ -65,15 +65,12 @@ test('clear runs after the turn and logs how to resume the old session', async (
   expect(logs[0]).toContain('claude --resume old-session')
 })
 
-test('a compact renames the session only when given a title', async ($, on) => {
+test('the title is trimmed before the rename', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'compact', next: 'a' }))
+  await $.tool.call(call({ mode: 'clear', title: ' Neue Aufgabe ', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
-  await $.tool.call(call({ mode: 'compact', title: ' Neue Aufgabe ', next: 'b' }))
-  await $.turn.complete(turn())
-  await clock.settle()
-  expect(calls).toEqual(['compact:', 'submit:a', 'compact:', 'rename:Neue Aufgabe', 'submit:b'])
+  expect(calls).toEqual(['clear:', 'rename:Neue Aufgabe', 'submit:n'])
 })
 
 test('a failed rename is logged and the chain goes on', async ($, on) => {
@@ -94,7 +91,7 @@ test('invalid input is returned to Claude and records nothing', async ($, on) =>
   const { clock, calls } = stubs(on)
   const inputs = [
     { mode: 'x', next: 'n' }, { mode: 'clear', title: 'T', next: ' ' }, { mode: 'clear', title: 'T', next: 'n', instructions: 'i' },
-    { mode: 'clear', next: 'n' }, { mode: 'clear', title: ' ', next: 'n' }, { mode: 'compact', title: 5, next: 'n' },
+    { mode: 'clear', next: 'n' }, { mode: 'clear', title: ' ', next: 'n' }, { mode: 'clear', title: 5, next: 'n' }, { mode: 'compact', title: 'T', next: 'n' },
   ]
   for (const input of inputs) {
     const answer: any = await $.tool.call(call(input))
