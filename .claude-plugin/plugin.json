@@ -7,5 +7,6 @@
   "repository": "https://github.com/cinja/session-handoff",
   "homepage": "https://github.com/cinja/session-handoff#readme",
   "license": "MIT",
+  "icon": ".claude-plugin/icon.png",
   "keywords": ["mod", "context", "compaction", "automation", "task-list"]
 }
