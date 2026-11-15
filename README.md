@@ -77,6 +77,22 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 - If the follow-up prompt can't start or the handoff limit is reached, the chain stops. The message contains the prompt that didn't start.
 - Subagents can't call `session-handoff`.
 
+## Measured savings
+
+One chain so far, so this is a starting point, not an average. A refactoring in a Rust project ran with Opus 5.5 as three sessions joined by two clear handoffs, with 324 API calls in total. The sessions ended at 251k, 217k and 215k tokens of context; each new one started at about 21k.
+
+| | Input tokens |
+|---|---|
+| Actual, with handoffs | 49.0 M (1.1 M of it re-reading files after a clear) |
+| One continuous session, worst case for the mod | 97.4 M |
+| Saving | 50 % |
+
+The estimate assumes the continuous session takes the same steps, without the 23 calls the new sessions spent re-reading files and with those files already in its context. It would have peaked at 542k tokens, below the auto-compact point. Every re-read counts as wasted, although some files were new to the chain, so the real saving is likely higher. Output and cache writes stay the same, and the saving lies in cache reads, so the cost saving is lower, roughly 40 % at usual Opus price ratios.
+
+Compared with clearing by hand at the same points, the mod saves no tokens; it saves stepping in. Runs that stay below the minimum tokens never hand off and save nothing. Long runs gain more, but the auto-compact point caps the continuous session, so the saving levels off at roughly 70 %.
+
+The handoff may also be better than an auto-compact summary, but this has not been measured yet. Auto-compact runs at a fixed fill, often in the middle of a step, and its summary looks back over the conversation without knowing what comes next. Claude hands off at the end of a turn it chooses, and the follow-up prompt looks ahead: the current state, the findings that still matter, the next step and the instructions that still apply. In compact mode, Claude also tells the summary what it must keep. In return, whatever the follow-up prompt leaves out is gone after a clear. In the chain above, both new sessions went on with edits after 13 and 10 calls of re-reading. Comparing the two needs the same task run twice, once with the mod and once with an early auto-compact point such as `/autocompact 250k`.
+
 ## Limitations
 
 - **Guidance is advisory.** The mod adds no rules to the system prompt. Claude decides from the tool description, the context reports and the two threshold notes when to hand off and in which mode.
