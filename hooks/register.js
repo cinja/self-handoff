@@ -20,7 +20,7 @@ const STATS_KEY = 'stats'
 const STATS_PANE = 'session-handoff-stats'
 const STATS_COMMAND = 'session-handoff-stats'
 
-const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state, what to do next, and the instructions from the user that still apply, without the history of how you got there. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
+const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
 let pending = null
 let handoffs = 0
@@ -274,7 +274,7 @@ export function register(on) {
         type: 'object',
         properties: {
           mode: { type: 'string', enum: ['compact', 'clear'] },
-          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state, what to do next and the instructions that still apply, no history' },
+          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state including the findings that still matter, what to do next and the instructions that still apply, no history' },
           instructions: { type: 'string', description: 'compact only: what the summary must keep' },
           title: { type: 'string', description: 'clear only, required there: a short title for the new session, a few words in the language the user writes in, naming its task' },
         },

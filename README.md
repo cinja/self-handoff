@@ -11,7 +11,7 @@ The mod gives Claude a `session-handoff` tool. Claude calls it as the last actio
 | `clear` | The default: the follow-up prompt carries all the next session needs | New session with the title Claude gave it; the old one stays available through `claude --resume` |
 | `compact` | Only when that doesn't fit into the follow-up prompt, such as long instructions that exist only in the conversation | Same session with a summary, then the work continues |
 
-The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state, the next step and the instructions that still apply, without history. Context reports and thresholds (below) tell Claude when it's time.
+The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state including the findings that still matter, the next step and the instructions that still apply, without history. Context reports and thresholds (below) tell Claude when it's time.
 
 ## Install
 
@@ -36,7 +36,7 @@ Give Claude a task list as usual:
 Work through the tasks in tasks.md one after the other.
 ```
 
-Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, which the mod sets with `/rename`, so the sessions of a chain can be told apart in the session history.
+Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state including the findings that still matter, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, which the mod sets with `/rename`, so the sessions of a chain can be told apart in the session history.
 
 ### Context reports
 
