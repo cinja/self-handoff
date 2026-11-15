@@ -3,7 +3,7 @@
 //   compact: same task, smaller context, same session
 //   clear:   new task, new session; the old one stays available through /resume
 
-const TOOL = 'mcp__session-handoff__handoff'
+const TOOL = 'mcp__session-handoff__session-handoff'
 
 // Context reports: from `offset` percent on, Claude is told the fill once per `interval` points.
 // From `recommendAt` percent on, Claude is advised once to plan a handoff; from `forceAt` on,
@@ -35,8 +35,8 @@ let total = emptyStats()
 let advice = null
 let isResetArmed = false
 
-const recommendText = (percent) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call handoff before the context fills further.'
-const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call handoff.'
+const recommendText = (percent) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.'
+const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
 
 // -1 below the offset, else how many intervals the fill is past it
 export function reportStep(percent, { offset, interval }) {
@@ -268,7 +268,7 @@ export function register(on) {
     advice = null
     await loadTotal($)
     await $.tool.register({
-      name: 'handoff',
+      name: 'session-handoff',
       description: DESCRIPTION,
       inputSchema: {
         type: 'object',
@@ -368,7 +368,7 @@ export function register(on) {
 
   // Answering here means no permission prompt; the tool only records the request
   on('tool.call', { tool: TOOL }, async ($, e) => {
-    if (e.agentId !== undefined) return { result: 'Error: handoff is only allowed in the main session.' }
+    if (e.agentId !== undefined) return { result: 'Error: session-handoff is only allowed in the main session.' }
     if (pending) return { result: 'Error: a handoff is already recorded. End your turn now.' }
     const { request, error } = parseRequest(e)
     if (error) return { result: 'Error: ' + error }

@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { addHandoff, emptyStats, normalizeStats, parseSettings, statsLines } from '../hooks/register.js'
 
-const TOOL = 'mcp__session-handoff__handoff'
+const TOOL = 'mcp__session-handoff__session-handoff'
 const turn = (extra: object = {}) => ({
   turnId: 't',
   answer: 'ok',

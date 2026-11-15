@@ -4,7 +4,7 @@ A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) th
 
 ## What it does
 
-The mod gives Claude a `handoff` tool. Claude calls it as the last action of a turn. Once the turn has ended, the mod carries out the request and starts the follow-up prompt.
+The mod gives Claude a `session-handoff` tool. Claude calls it as the last action of a turn. Once the turn has ended, the mod carries out the request and starts the follow-up prompt.
 
 | Mode | Used for | Result |
 |---|---|---|
@@ -75,7 +75,7 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
 - A chain has no limit by default, so only Esc stops it. Set a maximum of consecutive handoffs in `/session-handoff-settings`.
 - If the follow-up prompt can't start or the handoff limit is reached, the chain stops. The message contains the prompt that didn't start.
-- Subagents can't call `handoff`.
+- Subagents can't call `session-handoff`.
 
 ## Limitations
 
@@ -89,7 +89,7 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact` and `/clear` without asking you, and the `handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact` and `/clear` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files.
 
 ## Development
 
