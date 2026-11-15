@@ -11,7 +11,7 @@ The mod gives Claude a `session-handoff` tool. Claude calls it as the last actio
 | `clear` | The default: the follow-up prompt carries all the next session needs | New session with the title Claude gave it; the old one stays available through `claude --resume` |
 | `compact` | Only when that doesn't fit into the follow-up prompt, such as long instructions that exist only in the conversation | Same session with a summary, then the work continues |
 
-The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state including the findings that still matter, the next step and the instructions that still apply, without history. Context reports and thresholds (below) tell Claude when it's time.
+The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state including the findings that still matter, the next step and the instructions that still apply, without history and without what every session loads anyway (CLAUDE.md files, memory, system prompt). Context reports and thresholds (below) tell Claude when it's time.
 
 ## Install
 
