@@ -46,6 +46,8 @@ Two thresholds go further. At the first, Claude is advised once to plan a handof
 
 Both thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
 
+So you can see when Claude got which note, the mod also logs each threshold note as a dim line in the transcript, for example `Handoff empfohlen bei 20 % (200000 Tokens).`; a `claude -p` run with `stream-json` output gets it as a `ui_log` event. The reports go to the debug log only. Claude sees none of these lines.
+
 ### Settings
 
 Run `/session-handoff-settings` to open a pane with these values. They are kept between sessions.

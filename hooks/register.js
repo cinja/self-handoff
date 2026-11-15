@@ -41,6 +41,8 @@ let isResetArmed = false
 
 const recommendText = (percent) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.'
 const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
+// The notes go to the model alone; these lines put them in the transcript (a -p stream gets ui_log)
+const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' Tokens)')
 
 // -1 below the offset, else how many intervals the fill is past it
 export function reportStep(percent, { offset, interval }) {
@@ -184,18 +186,26 @@ async function checkContext($) {
   if (step > reportedStep) {
     const tokens = context.tokens === undefined ? '' : ' (' + context.tokens + ' of ' + context.window + ' tokens)'
     notes.push('Context window: ' + percent + '% full' + tokens + '.')
+    // Every interval would crowd the transcript, so the reports go to the debug log alone
+    $.ui.log('Kontextmeldung an Claude: ' + fillText(context), { to: 'debug' })
   }
   reportedStep = step
   // A host that reports no token count can't be held to the floor, so the percentages decide
   const isFloorReached = settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
   const isForceReached = isFloorReached && isReached(percent, settings.forceAt)
   const isForce = isForceReached && !isForced && !pending
-  if (isForce) notes.push(forceText(percent))
+  if (isForce) {
+    notes.push(forceText(percent))
+    $.ui.log('Handoff angewiesen bei ' + fillText(context) + '.')
+  }
   isForced = isForceReached && (isForced || isForce)
   // Forcing says all the recommendation would, so it uses up the recommendation too
   const isRecommendReached = isFloorReached && isReached(percent, settings.recommendAt)
   const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
-  if (isRecommend) notes.push(recommendText(percent))
+  if (isRecommend) {
+    notes.push(recommendText(percent))
+    $.ui.log('Handoff empfohlen bei ' + fillText(context) + '.')
+  }
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
   if ((isRecommend || isForce) && !advice) advice = { tokens: context.tokens, calls: 0 }
   // Once the fill dropped below both thresholds, a later note starts a new delay

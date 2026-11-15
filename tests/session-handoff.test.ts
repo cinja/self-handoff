@@ -235,6 +235,30 @@ test('a prompt over the force threshold carries the handoff instruction', async 
   expect(forced).toBeDefined()
 })
 
+test('the transcript logs each threshold note, the debug log each fill report', async ($, on) => {
+  let percent = 0
+  on('session.usage', () => usage(percent))
+  on('store.get', () => ({ value: { minTokens: -1 } }))
+  const logs: string[] = []
+  on('ui.log', ($: any, e: any) => {
+    logs.push((e.to ?? 'transcript') + ': ' + e.text)
+    return { value: undefined }
+  })
+  startStubs(on)
+  readStub(on)
+  await $.session.start({ cwd: '.' } as any)
+  for (const value of [15, 20, 22, 40]) {
+    percent = value
+    await $.tool.call(read)
+  }
+  expect(logs).toEqual([
+    'debug: Kontextmeldung an Claude: 20 % (40000 Tokens)',
+    'transcript: Handoff empfohlen bei 20 % (40000 Tokens).',
+    'debug: Kontextmeldung an Claude: 40 % (80000 Tokens)',
+    'transcript: Handoff angewiesen bei 40 % (80000 Tokens).',
+  ])
+})
+
 const advice = (answer: any) => (answer.context ?? []).find((note: string) => /Plan a session handoff|Hand off now/.test(note))
 
 test('below the token floor neither threshold applies', async ($, on) => {
