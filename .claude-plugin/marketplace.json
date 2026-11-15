@@ -1,5 +1,6 @@
 {
   "name": "session-handoff",
+  "description": "Development marketplace for testing session-handoff from its repository; not a curated catalog",
   "owner": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
   "plugins": [
     {
