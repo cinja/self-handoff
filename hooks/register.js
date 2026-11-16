@@ -35,7 +35,7 @@ let isForced = false
 let paneError = null
 let chain = emptyStats()
 let total = emptyStats()
-// Since the first threshold note: the tokens then and the tool calls after it
+// Since the first threshold note: the tokens then and the model steps after it
 let advice = null
 let isResetArmed = false
 // A threshold note whose turn a step ended; turn.complete sends it as a prompt
@@ -90,7 +90,7 @@ export function emptyStats() {
     percent: emptyRange(),
     tokens: emptyRange(),
     delayTokens: emptyRange(),
-    delayCalls: emptyRange(),
+    delaySteps: emptyRange(),
   }
 }
 
@@ -118,7 +118,7 @@ export function addHandoff(stats, { mode, cause, percent, tokens, delay }) {
   addValue(stats.tokens, tokens)
   if (delay) {
     addValue(stats.delayTokens, delay.tokens)
-    addValue(stats.delayCalls, delay.calls)
+    addValue(stats.delaySteps, delay.steps)
   }
 }
 
@@ -137,7 +137,7 @@ export function statsLines(stats) {
     'Anlass: ' + cause.own + ' von selbst, ' + cause.recommended + ' nach Empfehlung, ' + cause.forced + ' nach Anweisung',
     'Kette gestoppt: ' + stops.aborted + ' per Esc, ' + stops.limit + ' durch Limit, ' + stops.failed + ' durch Fehler',
     'Kontext beim Handoff: ' + spread(stats.percent, ' %') + ', ' + spread(stats.tokens, ' Tokens'),
-    'Nach dem ersten Hinweis: ' + spread(stats.delayTokens, ' Tokens') + ', ' + spread(stats.delayCalls, ' Tool-Calls'),
+    'Nach dem ersten Hinweis: ' + spread(stats.delayTokens, ' Tokens') + ', ' + spread(stats.delaySteps, ' Schritte'),
   ]
 }
 
@@ -219,7 +219,7 @@ function thresholdNote($, context, { isOwnPrompt }) {
     $.ui.log('Handoff empfohlen bei ' + fillText(context) + '.')
   }
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
-  if (note && !advice) advice = { tokens: context.tokens, calls: 0 }
+  if (note && !advice) advice = { tokens: context.tokens, steps: 0 }
   // Once the fill dropped below both thresholds, a later note starts a new delay
   if (!isRecommended && !isForced) advice = null
   return note
@@ -339,7 +339,8 @@ export function register(on) {
       }
     }
     const result = yield* next(e)
-    if (advice) advice.calls += result.toolUses.filter((use) => use.name !== TOOL).length
+    // A step counts once however many tools it calls; a step without a response doesn't count
+    if (advice && result.stopReason !== null) advice.steps++
     return result
   })
 
@@ -427,7 +428,7 @@ export function register(on) {
       cause: isForced ? 'forced' : isRecommended ? 'recommended' : 'own',
       percent: context?.percent,
       tokens: context?.tokens,
-      delay: advice ? { tokens: delayTokens, calls: advice.calls } : null,
+      delay: advice ? { tokens: delayTokens, steps: advice.steps } : null,
     }
     return { result: 'Recorded. End your turn now without further tool calls.' }
   })

@@ -447,13 +447,13 @@ test('stored stats of another shape fall back field by field', () => {
   expect(stats.percent).toEqual({ count: 0, sum: 0, min: null, max: null })
 })
 
-test('a handoff records its cause, its fill and the delay since the recommendation', async ($, on) => {
+test('a handoff records its cause, its fill and the steps since the recommendation', async ($, on) => {
   const { clock } = stubs(on)
   const saved = statsStore(on)
   let tokens = 200000
   on('session.usage', () => usage(tokens / 10000, tokens))
-  stepStub(on)
-  // The first step ends the turn with the recommendation; the two after it ask for a tool each
+  stepStub(on, [{ name: 'Read', input: {} }, { name: 'Read', input: {} }, { name: 'Grep', input: {} }])
+  // The first step ends the turn with the recommendation; the two after it count once each, whatever they call
   for (let i = 0; i < 3; i++) await step($)
   await $.turn.complete(turn())
   await clock.settle()
@@ -466,7 +466,7 @@ test('a handoff records its cause, its fill and the delay since the recommendati
   expect(stats.cause).toEqual({ own: 0, recommended: 1, forced: 0 })
   expect(stats.tokens.sum).toBe(220000)
   expect(stats.delayTokens.sum).toBe(20000)
-  expect(stats.delayCalls.sum).toBe(2)
+  expect(stats.delaySteps.sum).toBe(2)
 })
 
 test('the totals add to what other sessions stored', async ($, on) => {

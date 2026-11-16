@@ -68,7 +68,7 @@ Run `/session-handoff-stats` to open a pane with statistics, as totals over all 
 - handoffs by mode, and chains stopped by Esc, by the handoff limit or by an error
 - the cause: Claude on its own, after the recommendation, or after the instruction to hand off
 - the context fill in percent and tokens at the handoff call: average, minimum and maximum
-- the delay after the first threshold note: tokens and tool calls until the handoff
+- the delay after the first threshold note: tokens and model steps until the handoff, the step with the handoff call included; a step counts once however many tools it calls
 
 The totals are kept between sessions; the chain's stats last until Claude Code exits. Press the reset button twice to clear both.
 
