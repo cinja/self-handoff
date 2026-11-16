@@ -42,11 +42,11 @@ Each handoff normally starts a new session, also within one large task. A new se
 
 The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note goes after a tool result or with a prompt, and only Claude sees it. After a compact or clear the fill drops and the reports start over.
 
-Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, Claude is told once to stop the task and hand off now. Both notes travel like the reports, after a tool result or with a prompt, and nothing is interrupted. Each fires once and rearms when the fill drops below it.
+Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, Claude is told once to stop the task and hand off now. Each fires once and rearms when the fill drops below it. With a prompt, the note rides along like a report. In the middle of a turn, the mod ends the turn in place of Claude's next step and sends the note as a prompt of its own, because Claude tends to pass over a note attached to a tool result. The advice names the force threshold and tells Claude to continue the task until then.
 
 Both thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
 
-So you can see when Claude got which note, the mod also logs each threshold note as a dim line in the transcript, for example `Handoff empfohlen bei 20 % (200000 Tokens).`; a `claude -p` run with `stream-json` output gets it as a `ui_log` event. The reports go to the debug log only. Claude sees none of these lines.
+So you can see when Claude got which note, the mod also logs each threshold note as a dim line in the transcript, for example `Handoff empfohlen bei 20 % (200000 Tokens).`, followed by `Turn beendet, der Hinweis folgt als Prompt.` when it ended the turn; a `claude -p` run with `stream-json` output gets it as a `ui_log` event. The reports go to the debug log only. Claude sees none of these lines.
 
 ### Settings
 
@@ -109,7 +109,7 @@ The same task ran three times with the mod (`c66e128`) and three times without i
 
 Result quality showed no difference. Token use depended more on how Haiku split the work, 24 to 108 calls for the same task, than on the handoffs. At this size neither side used fewer input tokens, and the mod cost more, because each new session writes its context to the cache again and re-reads files. The saving above needs sessions that grow far beyond the handoff point; here the work never got past about 110k of context. One auto-compact run stopped once with a task left unticked and needed a prompt to continue; the runs with the mod went through on their own, since each clear restarts with a full task prompt.
 
-In these runs, Haiku handed off only when the force threshold told it to, never on the recommendation.
+In these runs, Haiku handed off only when the force threshold told it to, never on the recommendation. Since then the threshold notes arrive as a prompt of their own; in a probe with the recommendation sent this way, Haiku finished its current step and handed off twice.
 
 ## Limitations
 
@@ -117,11 +117,12 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 - **A vetoed compaction goes unnoticed.** If another mod's hook skips the compaction, the follow-up prompt still starts.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once per crossing.
+- **A threshold note ends the turn.** In the middle of a turn, the note costs Claude's next step and a new prompt, also in an interactive session. A note whose turn you end with Esc is dropped and not sent again for that crossing.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
 - **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule. The prefix line puts the loaded instructions ahead of such copies.
 - **Auto-compact may still count a cleared session.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
-- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The current version ran clear handoffs at the force threshold headless with Haiku. It has not yet run in an interactive session.
+- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The version before this one ran clear handoffs at the force threshold headless with Haiku; a prototype of the threshold notes as prompts ran clear handoffs after the recommendation. It has not yet run in an interactive session.
 
 ## Security
 

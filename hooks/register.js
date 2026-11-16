@@ -38,8 +38,11 @@ let total = emptyStats()
 // Since the first threshold note: the tokens then and the tool calls after it
 let advice = null
 let isResetArmed = false
+// A threshold note whose turn a step ended; turn.complete sends it as a prompt
+let interrupted = null
 
-const recommendText = (percent) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.'
+// Naming the force point lets Claude plan how much of the current step still fits
+const recommendText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
 const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
 // The notes go to the model alone; these lines put them in the transcript (a -p stream gets ui_log)
 const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' Tokens)')
@@ -171,31 +174,40 @@ async function resetStats($) {
   redraw($)
 }
 
-// Reads the fill once and returns the notes Claude gets with a tool result or a prompt.
-// Each stage fires once and rearms when the fill drops below it, as after a compact.
-async function checkContext($) {
-  let context
+async function readContext($) {
   try {
-    context = (await $.session.usage()).context
+    return (await $.session.usage()).context
   } catch {
-    return []
+    return undefined
   }
-  const { percent } = context
-  const notes = []
-  const step = reportStep(percent, settings)
-  if (step > reportedStep) {
-    const tokens = context.tokens === undefined ? '' : ' (' + context.tokens + ' of ' + context.window + ' tokens)'
-    notes.push('Context window: ' + percent + '% full' + tokens + '.')
-    // Every interval would crowd the transcript, so the reports go to the debug log alone
-    $.ui.log('Kontextmeldung an Claude: ' + fillText(context), { to: 'debug' })
-  }
+}
+
+// The fill, once per interval from the offset on; null when nothing is due
+function fillReport($, context) {
+  if (!context) return null
+  const step = reportStep(context.percent, settings)
+  const isDue = step > reportedStep
   reportedStep = step
+  if (!isDue) return null
+  // Every interval would crowd the transcript, so the reports go to the debug log alone
+  $.ui.log('Kontextmeldung an Claude: ' + fillText(context), { to: 'debug' })
+  const tokens = context.tokens === undefined ? '' : ' (' + context.tokens + ' of ' + context.window + ' tokens)'
+  return 'Context window: ' + context.percent + '% full' + tokens + '.'
+}
+
+// The recommendation or the instruction to hand off; null when neither is due.
+// Each stage fires once and rearms when the fill drops below it, as after a compact.
+// `isOwnPrompt` marks a note that arrives as a prompt of its own, in place of the task's next step.
+function thresholdNote($, context, { isOwnPrompt }) {
+  if (!context) return null
+  const { percent } = context
+  let note = null
   // A host that reports no token count can't be held to the floor, so the percentages decide
   const isFloorReached = settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
   const isForceReached = isFloorReached && isReached(percent, settings.forceAt)
   const isForce = isForceReached && !isForced && !pending
   if (isForce) {
-    notes.push(forceText(percent))
+    note = forceText(percent)
     $.ui.log('Handoff angewiesen bei ' + fillText(context) + '.')
   }
   isForced = isForceReached && (isForced || isForce)
@@ -203,14 +215,14 @@ async function checkContext($) {
   const isRecommendReached = isFloorReached && isReached(percent, settings.recommendAt)
   const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
   if (isRecommend) {
-    notes.push(recommendText(percent))
+    note = recommendText(percent, settings.forceAt) + (isOwnPrompt ? ' Until then, continue the task where you left off.' : '')
     $.ui.log('Handoff empfohlen bei ' + fillText(context) + '.')
   }
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
-  if ((isRecommend || isForce) && !advice) advice = { tokens: context.tokens, calls: 0 }
+  if (note && !advice) advice = { tokens: context.tokens, calls: 0 }
   // Once the fill dropped below both thresholds, a later note starts a new delay
   if (!isRecommended && !isForced) advice = null
-  return notes
+  return note
 }
 
 async function saveSetting($, field, value) {
@@ -305,17 +317,35 @@ export function register(on) {
     return next(e)
   })
 
-  // Main-session tool results and prompts carry the notes
+  // Hook context reaches the model only with a tool result or a prompt, so the fill reports ride on these
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined || result.deny !== undefined || e.tool === TOOL) return result
-    if (advice) advice.calls++
-    const notes = await checkContext($)
-    return notes.length ? { ...result, context: [...(result.context ?? []), ...notes] } : result
+    const report = fillReport($, await readContext($))
+    return report ? { ...result, context: [...(result.context ?? []), report] } : result
+  })
+
+  // Claude reads a threshold note attached to a tool result as text of unclear origin and tends
+  // to pass over it, so a due note ends the turn in place of the next step and follows as a prompt.
+  // Step 0 answers a prompt, which carries the note itself.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) return yield* next(e)
+    if (e.index > 0 && !pending) {
+      const note = thresholdNote($, await readContext($), { isOwnPrompt: true })
+      if (note) {
+        interrupted = note
+        $.ui.log('Turn beendet, der Hinweis folgt als Prompt.')
+        return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+      }
+    }
+    const result = yield* next(e)
+    if (advice) advice.calls += result.toolUses.filter((use) => use.name !== TOOL).length
+    return result
   })
 
   on('prompt.submit', async ($, e, next) => {
-    const notes = await checkContext($)
+    const context = await readContext($)
+    const notes = [fillReport($, context), thresholdNote($, context, { isOwnPrompt: false })].filter(Boolean)
     return next(notes.length ? { ...e, context: [...(e.context ?? []), ...notes] } : e)
   })
 
@@ -407,6 +437,13 @@ export function register(on) {
     if (e.agentId !== undefined) return result
     const request = pending
     pending = null
+    const note = interrupted
+    interrupted = null
+    // The note continues the same chain, so the handoff count stays; turn.step sets none while a handoff is pending
+    if (note && !e.isAborted) {
+      $.clock.after(0, () => $.prompt.submit({ text: note }).catch((error) => $.ui.log('Hinweis nicht gesendet: ' + String(error?.message ?? error))))
+      return result
+    }
     // An interrupted turn drops the request, so Esc reliably stops the chain
     if (e.isAborted || !request) {
       if (request) void record($, (stats) => addStop(stats, 'aborted'))
