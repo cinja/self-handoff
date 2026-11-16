@@ -44,7 +44,7 @@ let interrupted = null
 // Naming the force point lets Claude plan how much of the current step still fits
 const recommendText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
 const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
-// A note attached to a prompt goes to the model alone; these lines put it in the transcript (a -p stream gets ui_log)
+// The fill as the debug log shows it
 const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' Tokens)')
 
 // -1 below the offset, else how many intervals the fill is past it
@@ -197,8 +197,8 @@ function fillReport($, context) {
 
 // The recommendation or the instruction to hand off; null when neither is due.
 // Each stage fires once and rearms when the fill drops below it, as after a compact.
-// `isOwnPrompt` marks a note that arrives as a prompt of its own, in place of the task's next step.
-function thresholdNote($, context, { isOwnPrompt }) {
+// The note arrives as a prompt of its own, in place of the task's next step.
+function thresholdNote(context) {
   if (!context) return null
   const { percent } = context
   let note = null
@@ -211,11 +211,9 @@ function thresholdNote($, context, { isOwnPrompt }) {
   // Forcing says all the recommendation would, so it uses up the recommendation too
   const isRecommendReached = isFloorReached && isReached(percent, settings.recommendAt)
   const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
-  if (isRecommend) note = recommendText(percent, settings.forceAt) + (isOwnPrompt ? ' Until then, continue the task where you left off.' : '')
+  if (isRecommend) note = recommendText(percent, settings.forceAt) + ' Until then, continue the task where you left off.'
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
   if (note && !advice) advice = { tokens: context.tokens, steps: 0 }
-  // A note sent as a prompt of its own shows in the transcript as the plugin's message anyway
-  if (note && !isOwnPrompt) $.ui.log('Handoff ' + (isForce ? 'angewiesen' : 'empfohlen') + ' bei ' + fillText(context) + '.')
   // Once the fill dropped below both thresholds, a later note starts a new delay
   if (!isRecommended && !isForced) advice = null
   return note
@@ -315,7 +313,8 @@ export function register(on) {
   })
 
   // Appends a due fill report to the result of each main-session tool call except the handoff tool
-  // Hook context reaches the model only with a tool result or a prompt, so the fill reports ride on these
+  // Hook context reaches the model only with a tool result or a prompt; a prompt can't move the fill, which
+  // is the last response's, so the reports ride on tool results alone
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined || result.deny !== undefined || e.tool === TOOL) return result
@@ -323,14 +322,14 @@ export function register(on) {
     return report ? { ...result, context: [...(result.context ?? []), report] } : result
   })
 
-  // Checks the thresholds before each main-session step after the first: a due note ends the turn
-  // in place of the step and waits for turn.complete; every other step passes and counts for the delay stats
-  // Claude reads a threshold note attached to a tool result as text of unclear origin and tends
-  // to pass over it, so the note follows as a prompt. Step 0 answers a prompt, which carries the note itself.
+  // Checks the thresholds before each main-session step: a due note ends the turn in place of the step
+  // and waits for turn.complete; every other step passes and counts for the delay stats.
+  // Claude reads a note attached to a tool result as text of unclear origin and tends to pass over it,
+  // so the note follows as a prompt of its own, which the transcript shows as the plugin's message.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
-    if (e.index > 0 && !pending) {
-      const note = thresholdNote($, await readContext($), { isOwnPrompt: true })
+    if (!pending) {
+      const note = thresholdNote(await readContext($))
       if (note) {
         interrupted = note
         return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
@@ -340,13 +339,6 @@ export function register(on) {
     // A step counts once however many tools it calls; a step without a response doesn't count
     if (advice && result.stopReason !== null) advice.steps++
     return result
-  })
-
-  // Attaches a due fill report and threshold note to each prompt, the text left unchanged
-  on('prompt.submit', async ($, e, next) => {
-    const context = await readContext($)
-    const notes = [fillReport($, context), thresholdNote($, context, { isOwnPrompt: false })].filter(Boolean)
-    return next(notes.length ? { ...e, context: [...(e.context ?? []), ...notes] } : e)
   })
 
   // /session-handoff-settings: opens the settings pane

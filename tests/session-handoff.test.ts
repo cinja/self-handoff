@@ -189,12 +189,12 @@ test('tool results report the fill once per interval from the offset on', async 
   expect(notes.map((note) => note?.match(/(\d+)% full/)?.[1])).toEqual([undefined, undefined, '20', undefined, '25', '41', undefined, '20'])
 })
 
-test('a prompt carries the fill without changing its text', async ($, on) => {
-  on('session.usage', () => usage(30))
+test('a prompt carries no note', async ($, on) => {
+  on('session.usage', () => usage(85))
   on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
   const answer: any = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
   expect(answer.text).toBe('Hallo')
-  expect(answer.context[0]).toContain('30% full')
+  expect(answer.context ?? []).toEqual([])
 })
 
 test('a configured max stops the chain there', async ($, on) => {
@@ -242,11 +242,10 @@ test('the force threshold tells Claude once to hand off, in place of the recomme
   expect(calls).toEqual(['submit:The context window is 85% full. Do not continue the task in this session. Hand off now: call session-handoff.'])
 })
 
-test('a step after a prompt, a subagent step and an aborted turn send no note', async ($, on) => {
+test('a subagent step and an aborted turn send no note', async ($, on) => {
   const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
   stepStub(on)
-  expect(isEnded(await step($, 0))).toBe(false)
   expect(isEnded(await step($, 1, { agentId: 'a1' }))).toBe(false)
   expect(isEnded(await step($))).toBe(true)
   await $.turn.complete(turn({ isAborted: true }))
@@ -271,21 +270,25 @@ test('the recommendation names no force point when forcing is off', async ($, on
   expect(calls[0]).not.toContain('you will be told')
 })
 
+const advice = (answer: any) => (answer.context ?? []).find((note: string) => /Plan a session handoff|Hand off now/.test(note))
+
 test('tool results carry no threshold note', async ($, on) => {
   on('session.usage', () => usage(85))
   readStub(on)
   expect(advice(await $.tool.call(read))).toBeUndefined()
 })
 
-test('a prompt over the force threshold carries the handoff instruction', async ($, on) => {
+test('the first step after a prompt ends the turn for a due note too', async ($, on) => {
+  const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
-  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
-  const answer: any = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
-  const forced = answer.context.find((note: string) => note.includes('Hand off now'))
-  expect(forced).toBeDefined()
+  stepStub(on)
+  expect(isEnded(await step($, 0))).toBe(true)
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls.at(-1)).toContain('Hand off now')
 })
 
-test('the transcript logs a threshold note attached to a prompt, the debug log each fill report', async ($, on) => {
+test('the debug log gets each fill report, the transcript no line for a threshold note', async ($, on) => {
   let percent = 0
   on('session.usage', () => usage(percent))
   on('store.get', () => ({ value: { minTokens: -1 } }))
@@ -294,44 +297,47 @@ test('the transcript logs a threshold note attached to a prompt, the debug log e
     logs.push((e.to ?? 'transcript') + ': ' + e.text)
     return { value: undefined }
   })
-  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
   startStubs(on)
   readStub(on)
   stepStub(on)
   await $.session.start({ cwd: '.' } as any)
-  // The recommendation ends the turn at 20 %; its own prompt names it, so no line repeats it
+  // Both notes end a turn; their own prompts show them, so no line repeats them
   for (const value of [15, 20, 22]) {
     percent = value
     await $.tool.call(read)
     await step($)
   }
   percent = 40
-  await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
+  await $.tool.call(read)
+  await step($)
   expect(logs).toEqual([
     'debug: Kontextmeldung an Claude: 20 % (40000 Tokens)',
     'debug: Kontextmeldung an Claude: 40 % (80000 Tokens)',
-    'transcript: Handoff angewiesen bei 40 % (80000 Tokens).',
   ])
 })
 
-const advice = (answer: any) => (answer.context ?? []).find((note: string) => /Plan a session handoff|Hand off now/.test(note))
-
 test('below the token floor neither threshold applies', async ($, on) => {
+  const { clock, calls } = stubs(on)
   let tokens: number | undefined = 100000
   on('session.usage', () => usage(50, tokens))
-  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
-  const prompt = { text: 'Hallo', origin: { kind: 'composer' } } as any
-  expect(advice(await $.prompt.submit(prompt))).toBeUndefined()
+  stepStub(on)
+  expect(isEnded(await step($))).toBe(false)
   // Past the force threshold once the floor is reached: forced without a recommendation first
   tokens = 160000
-  expect(advice(await $.prompt.submit(prompt))).toContain('Hand off now')
+  expect(isEnded(await step($))).toBe(true)
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls).toEqual(['submit:The context window is 50% full. Do not continue the task in this session. Hand off now: call session-handoff.'])
 })
 
 test('without a token count the percentages decide alone', async ($, on) => {
+  const { clock, calls } = stubs(on)
   on('session.usage', () => ({ value: { startedAt: 0, context: { percent: 30, window: 200000 }, rateLimits: [] } }))
-  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
-  const answer = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
-  expect(advice(answer)).toContain('Plan a session handoff')
+  stepStub(on)
+  expect(isEnded(await step($))).toBe(true)
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls[0]).toContain('Plan a session handoff')
 })
 
 test('a pending handoff holds back the instruction to hand off', async ($, on) => {
