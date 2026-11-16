@@ -284,6 +284,7 @@ async function handoff($, request) {
 }
 
 export function register(on) {
+  // Loads the settings and the stored totals, resets the per-session state, and registers the tool and both commands
   on('session.start', async ($, e, next) => {
     const stored = await $.store.get(SETTINGS_KEY).catch(() => undefined)
     // Before -1, 0 turned the token floor off
@@ -317,6 +318,7 @@ export function register(on) {
     return next(e)
   })
 
+  // Appends a due fill report to the result of each main-session tool call except the handoff tool
   // Hook context reaches the model only with a tool result or a prompt, so the fill reports ride on these
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
@@ -325,9 +327,10 @@ export function register(on) {
     return report ? { ...result, context: [...(result.context ?? []), report] } : result
   })
 
+  // Checks the thresholds before each main-session step after the first: a due note ends the turn
+  // in place of the step and waits for turn.complete; every other step passes and counts for the delay stats
   // Claude reads a threshold note attached to a tool result as text of unclear origin and tends
-  // to pass over it, so a due note ends the turn in place of the next step and follows as a prompt.
-  // Step 0 answers a prompt, which carries the note itself.
+  // to pass over it, so the note follows as a prompt. Step 0 answers a prompt, which carries the note itself.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
     if (e.index > 0 && !pending) {
@@ -344,18 +347,21 @@ export function register(on) {
     return result
   })
 
+  // Attaches a due fill report and threshold note to each prompt, the text left unchanged
   on('prompt.submit', async ($, e, next) => {
     const context = await readContext($)
     const notes = [fillReport($, context), thresholdNote($, context, { isOwnPrompt: false })].filter(Boolean)
     return next(notes.length ? { ...e, context: [...(e.context ?? []), ...notes] } : e)
   })
 
+  // /session-handoff-settings: opens the settings pane
   on('command.run', { command: COMMAND }, async ($) => {
     paneError = null
     await $.ui.open({ id: PANE, title: 'Session Handoff', focus: true, closeOnEscape: true })
     return { text: undefined }
   })
 
+  // /session-handoff-stats: opens the stats pane with freshly loaded totals
   on('command.run', { command: STATS_COMMAND }, async ($) => {
     isResetArmed = false
     await loadTotal($)
@@ -363,6 +369,7 @@ export function register(on) {
     return { text: undefined }
   })
 
+  // Draws the stats pane: totals, the current or last chain, and the two-press reset button
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== STATS_PANE) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
@@ -389,6 +396,7 @@ export function register(on) {
     })
   })
 
+  // Draws the settings pane: one input per setting, a line on what it does, and the last validation error
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE) return next(e)
     const { Box, Text, Input } = $.ui.resolve(e)
@@ -414,6 +422,7 @@ export function register(on) {
     })
   })
 
+  // Handles the session-handoff tool: validates the request, keeps it as pending with the fill and delay for the stats
   // Answering here means no permission prompt; the tool only records the request
   on('tool.call', { tool: TOOL }, async ($, e) => {
     if (e.agentId !== undefined) return { result: 'Error: session-handoff is only allowed in the main session.' }
@@ -433,6 +442,8 @@ export function register(on) {
     return { result: 'Recorded. End your turn now without further tool calls.' }
   })
 
+  // After each main-session turn: sends a threshold note that ended the turn, or carries out the pending handoff,
+  // or stops the chain on Esc or at the handoff limit
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
