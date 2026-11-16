@@ -285,7 +285,7 @@ test('a prompt over the force threshold carries the handoff instruction', async 
   expect(forced).toBeDefined()
 })
 
-test('the transcript logs each threshold note, the debug log each fill report', async ($, on) => {
+test('the transcript logs a threshold note attached to a prompt, the debug log each fill report', async ($, on) => {
   let percent = 0
   on('session.usage', () => usage(percent))
   on('store.get', () => ({ value: { minTokens: -1 } }))
@@ -294,22 +294,23 @@ test('the transcript logs each threshold note, the debug log each fill report', 
     logs.push((e.to ?? 'transcript') + ': ' + e.text)
     return { value: undefined }
   })
+  on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
   startStubs(on)
   readStub(on)
   stepStub(on)
   await $.session.start({ cwd: '.' } as any)
-  for (const value of [15, 20, 22, 40]) {
+  // The recommendation ends the turn at 20 %; its own prompt names it, so no line repeats it
+  for (const value of [15, 20, 22]) {
     percent = value
     await $.tool.call(read)
     await step($)
   }
+  percent = 40
+  await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
   expect(logs).toEqual([
     'debug: Kontextmeldung an Claude: 20 % (40000 Tokens)',
-    'transcript: Handoff empfohlen bei 20 % (40000 Tokens).',
-    'transcript: Turn beendet, der Hinweis folgt als Prompt.',
     'debug: Kontextmeldung an Claude: 40 % (80000 Tokens)',
     'transcript: Handoff angewiesen bei 40 % (80000 Tokens).',
-    'transcript: Turn beendet, der Hinweis folgt als Prompt.',
   ])
 })
 
@@ -391,11 +392,10 @@ test('a stored token floor of 0 still turns the floor off', async ($, on) => {
   await $.session.start({ cwd: '.' } as any)
   expect(logs).toEqual([])
   expect(isEnded(await step($))).toBe(true)
-  expect(logs).toContain('Handoff empfohlen bei 25 % (1000 Tokens).')
 })
 
 test('invalid stored settings fall back to the defaults and say so', async ($, on) => {
-  const { logs } = stubs(on)
+  const { clock, calls, logs } = stubs(on)
   on('store.get', () => ({ value: { forceAt: 10 } }))
   on('session.usage', () => usage(85))
   startStubs(on)
@@ -403,7 +403,9 @@ test('invalid stored settings fall back to the defaults and say so', async ($, o
   await $.session.start({ cwd: '.' } as any)
   expect(logs[0]).toContain('Standardwerte')
   await step($)
-  expect(logs).toContain('Handoff angewiesen bei 85 % (170000 Tokens).')
+  await $.turn.complete(turn())
+  await clock.settle()
+  expect(calls[0]).toContain('Hand off now')
 })
 
 test('the pane saves a valid value and shows why an invalid one is refused', async ($, on) => {

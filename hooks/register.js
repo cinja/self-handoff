@@ -44,7 +44,7 @@ let interrupted = null
 // Naming the force point lets Claude plan how much of the current step still fits
 const recommendText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
 const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
-// The notes go to the model alone; these lines put them in the transcript (a -p stream gets ui_log)
+// A note attached to a prompt goes to the model alone; these lines put it in the transcript (a -p stream gets ui_log)
 const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' Tokens)')
 
 // -1 below the offset, else how many intervals the fill is past it
@@ -206,20 +206,16 @@ function thresholdNote($, context, { isOwnPrompt }) {
   const isFloorReached = settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
   const isForceReached = isFloorReached && isReached(percent, settings.forceAt)
   const isForce = isForceReached && !isForced && !pending
-  if (isForce) {
-    note = forceText(percent)
-    $.ui.log('Handoff angewiesen bei ' + fillText(context) + '.')
-  }
+  if (isForce) note = forceText(percent)
   isForced = isForceReached && (isForced || isForce)
   // Forcing says all the recommendation would, so it uses up the recommendation too
   const isRecommendReached = isFloorReached && isReached(percent, settings.recommendAt)
   const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
-  if (isRecommend) {
-    note = recommendText(percent, settings.forceAt) + (isOwnPrompt ? ' Until then, continue the task where you left off.' : '')
-    $.ui.log('Handoff empfohlen bei ' + fillText(context) + '.')
-  }
+  if (isRecommend) note = recommendText(percent, settings.forceAt) + (isOwnPrompt ? ' Until then, continue the task where you left off.' : '')
   isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
   if (note && !advice) advice = { tokens: context.tokens, steps: 0 }
+  // A note sent as a prompt of its own shows in the transcript as the plugin's message anyway
+  if (note && !isOwnPrompt) $.ui.log('Handoff ' + (isForce ? 'angewiesen' : 'empfohlen') + ' bei ' + fillText(context) + '.')
   // Once the fill dropped below both thresholds, a later note starts a new delay
   if (!isRecommended && !isForced) advice = null
   return note
@@ -337,7 +333,6 @@ export function register(on) {
       const note = thresholdNote($, await readContext($), { isOwnPrompt: true })
       if (note) {
         interrupted = note
-        $.ui.log('Turn beendet, der Hinweis folgt als Prompt.')
         return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
       }
     }
