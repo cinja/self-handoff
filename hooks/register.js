@@ -13,8 +13,8 @@ const TOOL = 'mcp__session-handoff__session-handoff'
 // `maxHandoffs` caps a chain; -1 means no cap.
 const SETTINGS_KEY = 'settings'
 const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
-const PANE = 'session-handoff-settings'
-const COMMAND = 'session-handoff-settings'
+const SETTINGS_PANE = 'session-handoff-settings'
+const SETTINGS_COMMAND = 'session-handoff-settings'
 // Statistics: totals over all sessions in the store, the current chain in memory only
 const STATS_KEY = 'stats'
 const STATS_PANE = 'session-handoff-stats'
@@ -313,7 +313,7 @@ export function register(on) {
       isDeferred: false,
     })
     // The settings pane is optional; a failure here must not cost the tool
-    await $.command.register({ name: COMMAND, description: 'Kontextmeldungen und Handoff-Schwellwerte einstellen', immediate: true }).catch(() => undefined)
+    await $.command.register({ name: SETTINGS_COMMAND, description: 'Kontextmeldungen und Handoff-Schwellwerte einstellen', immediate: true }).catch(() => undefined)
     await $.command.register({ name: STATS_COMMAND, description: 'Statistik der Handoffs anzeigen', immediate: true }).catch(() => undefined)
     return next(e)
   })
@@ -355,9 +355,9 @@ export function register(on) {
   })
 
   // /session-handoff-settings: opens the settings pane
-  on('command.run', { command: COMMAND }, async ($) => {
+  on('command.run', { command: SETTINGS_COMMAND }, async ($) => {
     paneError = null
-    await $.ui.open({ id: PANE, title: 'Session Handoff', focus: true, closeOnEscape: true })
+    await $.ui.open({ id: SETTINGS_PANE, title: 'Session Handoff', focus: true, closeOnEscape: true })
     return { text: undefined }
   })
 
@@ -398,7 +398,7 @@ export function register(on) {
 
   // Draws the settings pane: one input per setting, a line on what it does, and the last validation error
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
-    if (e.requestId !== PANE) return next(e)
+    if (e.requestId !== SETTINGS_PANE) return next(e)
     const { Box, Text, Input } = $.ui.resolve(e)
     const { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } = settings
     const off = (value, text) => (value === -1 ? 'Aus' : text) + ' · -1 heißt aus'
