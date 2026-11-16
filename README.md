@@ -46,7 +46,7 @@ Two thresholds go further. At the first, Claude is advised once to plan a handof
 
 Both thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
 
-A threshold note shows in the transcript as the plugin's message. The fill reports reach Claude alone; the mod logs each to the debug log, for example `Kontextmeldung an Claude: 20 % (200000 Tokens)`. Claude doesn't see these lines.
+A threshold note shows in the transcript as the plugin's message. The fill reports reach Claude alone; the mod logs each to the debug log, for example `Fill report to Claude: 20 % (200000 tokens)`. Claude doesn't see these lines.
 
 ### Settings
 

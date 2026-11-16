@@ -46,7 +46,7 @@ let isResetArmed = false
 const recommendText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
 const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
 // The fill as the debug log shows it
-const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' Tokens)')
+const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' tokens)')
 
 // -1 below the offset, else how many intervals the fill is past it
 export function reportStep(percent, { offset, interval }) {
@@ -65,13 +65,13 @@ export function parseSettings(e) {
   const minTokens = toNumber(e.minTokens)
   const maxHandoffs = toNumber(e.maxHandoffs)
   const isThreshold = (value) => Number.isInteger(value) && (value === -1 || (value >= 1 && value <= 100))
-  if (!Number.isInteger(offset) || offset < 0 || offset > 100) return { error: 'Offset muss eine ganze Zahl von 0 bis 100 sein.' }
-  if (!Number.isInteger(interval) || interval < 1 || interval > 100) return { error: 'Intervall muss eine ganze Zahl von 1 bis 100 sein.' }
-  if (!isThreshold(recommendAt)) return { error: 'Empfehlung muss eine ganze Zahl von 1 bis 100 sein, oder -1 für aus.' }
-  if (!isThreshold(forceAt)) return { error: 'Erzwingen muss eine ganze Zahl von 1 bis 100 sein, oder -1 für aus.' }
-  if (recommendAt !== -1 && forceAt !== -1 && forceAt <= recommendAt) return { error: 'Erzwingen muss über der Empfehlung liegen.' }
-  if (!Number.isInteger(minTokens) || (minTokens !== -1 && minTokens < 1)) return { error: 'Sockel muss eine ganze Zahl ab 1 sein, oder -1 für aus.' }
-  if (!Number.isInteger(maxHandoffs) || maxHandoffs < -1) return { error: 'Max. Handoffs muss eine ganze Zahl ab 0 sein, oder -1 für unbegrenzt.' }
+  if (!Number.isInteger(offset) || offset < 0 || offset > 100) return { error: 'Offset must be a whole number from 0 to 100.' }
+  if (!Number.isInteger(interval) || interval < 1 || interval > 100) return { error: 'Interval must be a whole number from 1 to 100.' }
+  if (!isThreshold(recommendAt)) return { error: 'Recommend at must be a whole number from 1 to 100, or -1 for off.' }
+  if (!isThreshold(forceAt)) return { error: 'Force at must be a whole number from 1 to 100, or -1 for off.' }
+  if (recommendAt !== -1 && forceAt !== -1 && forceAt <= recommendAt) return { error: 'Force at must be above recommend at.' }
+  if (!Number.isInteger(minTokens) || (minTokens !== -1 && minTokens < 1)) return { error: 'Minimum tokens must be a whole number of at least 1, or -1 for off.' }
+  if (!Number.isInteger(maxHandoffs) || maxHandoffs < -1) return { error: 'Max handoffs must be a whole number of at least 0, or -1 for no limit.' }
   return { settings: { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } }
 }
 
@@ -127,18 +127,18 @@ export function addStop(stats, reason) {
   stats.stops[reason]++
 }
 
-const grouped = (value) => String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-const spread = (range, unit) => (range.count ? 'Ø ' + grouped(range.sum / range.count) + unit + ' (' + grouped(range.min) + '–' + grouped(range.max) + unit + ')' : '–')
+const grouped = (value) => String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+const spread = (range, unit) => (range.count ? 'avg ' + grouped(range.sum / range.count) + unit + ' (' + grouped(range.min) + '–' + grouped(range.max) + unit + ')' : '–')
 
 // The lines the stats pane shows for one set of stats
 export function statsLines(stats) {
   const { cause, stops } = stats
   return [
     'Handoffs: ' + (stats.clear + stats.compact) + ' (clear ' + stats.clear + ', compact ' + stats.compact + ')',
-    'Anlass: ' + cause.own + ' von selbst, ' + cause.recommended + ' nach Empfehlung, ' + cause.forced + ' nach Anweisung',
-    'Kette gestoppt: ' + stops.aborted + ' per Esc, ' + stops.limit + ' durch Limit, ' + stops.failed + ' durch Fehler',
-    'Kontext beim Handoff: ' + spread(stats.percent, ' %') + ', ' + spread(stats.tokens, ' Tokens'),
-    'Nach dem ersten Hinweis: ' + spread(stats.delayTokens, ' Tokens') + ', ' + spread(stats.delaySteps, ' Schritte'),
+    'Cause: ' + cause.own + ' on its own, ' + cause.recommended + ' after the recommendation, ' + cause.forced + ' after the instruction',
+    'Chains stopped: ' + stops.aborted + ' by Esc, ' + stops.limit + ' by the limit, ' + stops.failed + ' by an error',
+    'Context at handoff: ' + spread(stats.percent, ' %') + ', ' + spread(stats.tokens, ' tokens'),
+    'After the first note: ' + spread(stats.delayTokens, ' tokens') + ', ' + spread(stats.delaySteps, ' steps'),
   ]
 }
 
@@ -191,7 +191,7 @@ function fillReport($, context) {
   reportedStep = step
   if (!isDue) return null
   // Every interval would crowd the transcript, so the reports go to the debug log alone
-  $.ui.log('Kontextmeldung an Claude: ' + fillText(context), { to: 'debug' })
+  $.ui.log('Fill report to Claude: ' + fillText(context), { to: 'debug' })
   const tokens = context.tokens === undefined ? '' : ' (' + context.tokens + ' of ' + context.window + ' tokens)'
   return 'Context window: ' + context.percent + '% full' + tokens + '.'
 }
@@ -247,16 +247,16 @@ export function parseRequest(e) {
 
 // notify alone is invisible without a terminal, so the reason also goes to the transcript
 function stop($, reason) {
-  $.ui.log('Kette gestoppt: ' + reason)
-  $.ui.notify('Kette gestoppt: ' + reason)
+  $.ui.log('Chain stopped: ' + reason)
+  $.ui.notify('Chain stopped: ' + reason)
 }
 
 async function submitNote($, note) {
   try {
     const submitted = await $.prompt.submit({ text: note })
-    if (submitted?.drop) $.ui.log('Hinweis verworfen: ' + submitted.drop)
+    if (submitted?.drop) $.ui.log('Note dropped: ' + submitted.drop)
   } catch (error) {
-    $.ui.log('Hinweis nicht gesendet: ' + String(error?.message ?? error))
+    $.ui.log('Note not sent: ' + String(error?.message ?? error))
   }
 }
 
@@ -265,11 +265,11 @@ async function handoff($, request) {
     if (request.mode === 'clear') {
       const previous = await $.session.id()
       await $.command.run({ command: 'clear' })
-      $.ui.log('Neue Session gestartet. Vorherige Session: claude --resume ' + previous)
+      $.ui.log('New session started. Previous session: claude --resume ' + previous)
       // A session started without a typed prompt gets no title of its own and would be hard to find.
       // A missing title costs only findability, so the chain goes on without it.
       await $.command.run({ command: 'rename', args: request.title }).catch((error) => {
-        $.ui.log('Umbenennen fehlgeschlagen: ' + String(error?.message ?? error))
+        $.ui.log('Rename failed: ' + String(error?.message ?? error))
       })
     } else {
       await $.command.run({ command: 'compact', args: request.instructions ?? '' })
@@ -277,13 +277,13 @@ async function handoff($, request) {
     // Framed as the plugin's message, so Claude doesn't read its own handoff as the user's words
     const submitted = await $.prompt.submit({ text: followUp(request.next) })
     if (submitted?.drop) {
-      stop($, 'Prompt verworfen: ' + submitted.drop)
+      stop($, 'Prompt dropped: ' + submitted.drop)
       void record($, (stats) => addStop(stats, 'failed'))
     }
   } catch (error) {
     void record($, (stats) => addStop(stats, 'failed'))
     // After a clear this prompt exists nowhere else, so the user must be able to restart it
-    stop($, String(error?.message ?? error) + ' | Nicht gestarteter Prompt: ' + request.next)
+    stop($, String(error?.message ?? error) + ' | Prompt not started: ' + request.next)
   }
 }
 
@@ -295,7 +295,7 @@ export function register(on) {
     const migrated = stored?.minTokens === 0 ? { ...stored, minTokens: -1 } : stored
     const { settings: parsed, error } = parseSettings({ ...DEFAULTS, ...(migrated ?? {}) })
     settings = parsed ?? { ...DEFAULTS }
-    if (error) $.ui.log('Gespeicherte Einstellungen sind ungültig, es gelten die Standardwerte: ' + error)
+    if (error) $.ui.log('Stored settings are invalid, using the defaults: ' + error)
     reportedStep = -1
     isRecommended = false
     isForced = false
@@ -317,8 +317,8 @@ export function register(on) {
       isDeferred: false,
     })
     // The settings pane is optional; a failure here must not cost the tool
-    await $.command.register({ name: SETTINGS_COMMAND, description: 'Kontextmeldungen und Handoff-Schwellwerte einstellen', immediate: true }).catch(() => undefined)
-    await $.command.register({ name: STATS_COMMAND, description: 'Statistik der Handoffs anzeigen', immediate: true }).catch(() => undefined)
+    await $.command.register({ name: SETTINGS_COMMAND, description: 'Set context reports and handoff thresholds', immediate: true }).catch(() => undefined)
+    await $.command.register({ name: STATS_COMMAND, description: 'Show handoff statistics', immediate: true }).catch(() => undefined)
     return next(e)
   })
 
@@ -371,7 +371,7 @@ export function register(on) {
   on('command.run', { command: STATS_COMMAND }, async ($) => {
     isResetArmed = false
     await loadTotal($)
-    await $.ui.open({ id: STATS_PANE, title: 'Handoff-Statistik', focus: true, closeOnEscape: true })
+    await $.ui.open({ id: STATS_PANE, title: 'Handoff statistics', focus: true, closeOnEscape: true })
     return { text: undefined }
   })
 
@@ -384,20 +384,20 @@ export function register(on) {
     return Box({
       flexDirection: 'column',
       children: [
-        ...section('Gesamt', statsLines(total)),
+        ...section('Total', statsLines(total)),
         Text({ children: ' ' }),
-        ...section('Aktuelle oder letzte Kette', isChainEmpty ? ['Noch keine Kette seit dem Start von Claude Code.'] : statsLines(chain)),
+        ...section('Current or last chain', isChainEmpty ? ['No chain since Claude Code started.'] : statsLines(chain)),
         Text({ children: ' ' }),
         Button({
           key: 'reset',
-          label: isResetArmed ? 'Wirklich zurücksetzen?' : 'Zurücksetzen',
+          label: isResetArmed ? 'Really reset?' : 'Reset',
           onPress: () => {
             if (isResetArmed) return resetStats($)
             isResetArmed = true
             redraw($)
           },
         }),
-        Text({ dimColor: true, children: 'Hinweis heißt die erste Empfehlung oder Anweisung zum Übergeben · Esc schließt' }),
+        Text({ dimColor: true, children: 'Note means the first recommendation or instruction to hand off · Esc closes' }),
       ],
     })
   })
@@ -407,22 +407,22 @@ export function register(on) {
     if (e.requestId !== SETTINGS_PANE) return next(e)
     const { Box, Text, Input } = $.ui.resolve(e)
     const { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } = settings
-    const off = (value, text) => (value === -1 ? 'Aus' : text) + ' · -1 heißt aus'
+    const off = (value, text) => (value === -1 ? 'Off' : text) + ' · -1 means off'
     return Box({
       flexDirection: 'column',
       children: [
-        Text({ children: 'Claude erfährt ab dem Offset alle Intervall-Prozentpunkte, wie voll der Kontext ist.' }),
-        Input({ key: 'offset', label: 'Offset (%): ', value: String(offset), submitLabel: 'übernehmen', autoFocus: true, onSubmit: (value) => saveSetting($, 'offset', value) }),
-        Input({ key: 'interval', label: 'Intervall (%-Punkte): ', value: String(interval), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'interval', value) }),
-        Text({ dimColor: true, children: 'Meldungen bei ' + [0, 1, 2].map((i) => offset + i * interval).filter((p) => p <= 100).join(' %, ') + ' % … · Enter übernimmt, Esc schließt' }),
-        Input({ key: 'recommendAt', label: 'Handoff empfehlen ab (%): ', value: String(recommendAt), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'recommendAt', value) }),
-        Text({ dimColor: true, children: off(recommendAt, 'Einmalige Empfehlung an Claude bei ' + recommendAt + ' %') }),
-        Input({ key: 'forceAt', label: 'Handoff erzwingen ab (%): ', value: String(forceAt), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'forceAt', value) }),
-        Text({ dimColor: true, children: off(forceAt, 'Einmalige Anweisung an Claude bei ' + forceAt + ' %, sofort zu übergeben') }),
-        Input({ key: 'minTokens', label: 'Sockel (Tokens): ', value: String(minTokens), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'minTokens', value) }),
-        Text({ dimColor: true, children: off(minTokens, 'Empfehlen und Erzwingen greifen erst ab ' + minTokens + ' Tokens im Kontext') }),
-        Input({ key: 'maxHandoffs', label: 'Max. Handoffs in Folge: ', value: String(maxHandoffs), submitLabel: 'übernehmen', onSubmit: (value) => saveSetting($, 'maxHandoffs', value) }),
-        Text({ dimColor: true, children: maxHandoffs === -1 ? 'Unbegrenzt · -1 heißt unbegrenzt' : 'Kette stoppt nach ' + maxHandoffs + ' Handoffs · -1 heißt unbegrenzt' }),
+        Text({ children: 'From the offset on, Claude learns every interval points how full the context is.' }),
+        Input({ key: 'offset', label: 'Offset (%): ', value: String(offset), submitLabel: 'apply', autoFocus: true, onSubmit: (value) => saveSetting($, 'offset', value) }),
+        Input({ key: 'interval', label: 'Interval (points): ', value: String(interval), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'interval', value) }),
+        Text({ dimColor: true, children: 'Reports at ' + [0, 1, 2].map((i) => offset + i * interval).filter((p) => p <= 100).join(' %, ') + ' % … · Enter applies, Esc closes' }),
+        Input({ key: 'recommendAt', label: 'Recommend handoff at (%): ', value: String(recommendAt), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'recommendAt', value) }),
+        Text({ dimColor: true, children: off(recommendAt, 'One recommendation to Claude at ' + recommendAt + ' %') }),
+        Input({ key: 'forceAt', label: 'Force handoff at (%): ', value: String(forceAt), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'forceAt', value) }),
+        Text({ dimColor: true, children: off(forceAt, 'One instruction to Claude at ' + forceAt + ' % to hand off at once') }),
+        Input({ key: 'minTokens', label: 'Minimum tokens: ', value: String(minTokens), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'minTokens', value) }),
+        Text({ dimColor: true, children: off(minTokens, 'Recommend and force apply only from ' + minTokens + ' tokens in context on') }),
+        Input({ key: 'maxHandoffs', label: 'Max handoffs per chain: ', value: String(maxHandoffs), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'maxHandoffs', value) }),
+        Text({ dimColor: true, children: maxHandoffs === -1 ? 'No limit · -1 means no limit' : 'Chain stops after ' + maxHandoffs + ' handoffs · -1 means no limit' }),
         paneError ? Text({ color: 'red', children: paneError }) : null,
       ],
     })
@@ -464,7 +464,7 @@ export function register(on) {
     if (handoffs === 0) chain = emptyStats()
     if (++handoffs > settings.maxHandoffs && settings.maxHandoffs !== -1) {
       handoffs = 0
-      stop($, 'Limit von ' + settings.maxHandoffs + ' Durchläufen erreicht | Nicht gestarteter Prompt: ' + request.next)
+      stop($, 'Limit of ' + settings.maxHandoffs + ' handoffs reached | Prompt not started: ' + request.next)
       void record($, (stats) => addStop(stats, 'limit'))
       return result
     }

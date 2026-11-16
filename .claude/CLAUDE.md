@@ -7,5 +7,5 @@ Claude Code mod; all logic is in `hooks/register.js`, tests are in `tests/`.
 - Compact and clear must run after `turn.complete`, never inside the tool call.
 - Keep the plugin `name` stable, because changing it breaks installs; bump `version` in `plugin.json` for each release, and never set it in `marketplace.json`.
 - Update the README's limitations when behavior changes.
-- Code, comments, and docs are in English; messages shown to users are currently German.
+- Write code, docs, and messages shown to users in English; this is an English project.
 - Conventional Commits; branch names `<type>/<short-description>`; LF line endings.

@@ -49,51 +49,51 @@ const call = (input: object) => ({ tool: TOOL, ...input })
 
 test('compact runs after the turn, then continues with next', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'compact', instructions: 'Plan', next: 'weiter' }))
+  await $.tool.call(call({ mode: 'compact', instructions: 'Plan', next: 'go on' }))
   expect(calls).toEqual([])
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['compact:Plan', 'submit:' + followUp('weiter')])
+  expect(calls).toEqual(['compact:Plan', 'submit:' + followUp('go on')])
 })
 
 test('clear runs after the turn and logs how to resume the old session', async ($, on) => {
   const { clock, calls, logs } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('neue Aufgabe')])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('new task')])
   expect(logs[0]).toContain('claude --resume old-session')
 })
 
 test('the follow-up prompt says it was written by Claude, not by the user', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
   await clock.settle()
   const submitted = calls.find((c) => c.startsWith('submit:')) ?? ''
   expect(submitted).toStartWith('submit:[Handoff from the previous session, written by Claude, not by the user.')
-  expect(submitted).toEndWith('\n\nneue Aufgabe')
+  expect(submitted).toEndWith('\n\nnew task')
 })
 
 test('the title is trimmed before the rename', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: ' Neue Aufgabe ', next: 'n' }))
+  await $.tool.call(call({ mode: 'clear', title: ' New task ', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:Neue Aufgabe', 'submit:' + followUp('n')])
+  expect(calls).toEqual(['clear:', 'rename:New task', 'submit:' + followUp('n')])
 })
 
 test('a failed rename is logged and the chain goes on', async ($, on) => {
   const { clock, calls, logs, notices } = stubs(on, {
     run: (command) => {
-      if (command === 'rename') throw new Error('kaputt')
+      if (command === 'rename') throw new Error('broken')
     },
   })
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual(['clear:', 'submit:' + followUp('n')])
-  expect(logs.some((log) => log.includes('Umbenennen fehlgeschlagen'))).toBe(true)
+  expect(logs.some((log) => log.includes('Rename failed'))).toBe(true)
   expect(notices).toEqual([])
 })
 
@@ -114,12 +114,12 @@ test('invalid input is returned to Claude and records nothing', async ($, on) =>
 
 test('a second handoff in one turn is refused and the first one stands', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'erste' }))
-  const answer: any = await $.tool.call(call({ mode: 'clear', title: 'T', next: 'zweite' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'first' }))
+  const answer: any = await $.tool.call(call({ mode: 'clear', title: 'T', next: 'second' }))
   expect(answer.result).toMatch(/^Error/)
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('erste')])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('first')])
 })
 
 test('an aborted turn drops the request', async ($, on) => {
@@ -192,8 +192,8 @@ test('tool results report the fill once per interval from the offset on', async 
 test('a prompt carries no note', async ($, on) => {
   on('session.usage', () => usage(85))
   on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
-  const answer: any = await $.prompt.submit({ text: 'Hallo', origin: { kind: 'composer' } } as any)
-  expect(answer.text).toBe('Hallo')
+  const answer: any = await $.prompt.submit({ text: 'Hello', origin: { kind: 'composer' } } as any)
+  expect(answer.text).toBe('Hello')
   expect(answer.context ?? []).toEqual([])
 })
 
@@ -208,8 +208,8 @@ test('a configured max stops the chain there', async ($, on) => {
     await clock.settle()
   }
   expect(calls.filter((c) => c.startsWith('submit')).length).toBe(2)
-  expect(notices[0]).toContain('Limit von 2')
-  expect(notices[0]).toContain('Nicht gestarteter Prompt: n')
+  expect(notices[0]).toContain('Limit of 2')
+  expect(notices[0]).toContain('Prompt not started: n')
 })
 
 test('recommends a handoff once, and again after the fill dropped below the threshold', async ($, on) => {
@@ -270,10 +270,10 @@ test('a note keeps the chain going; a prompt from the user starts a new one', as
   await clock.settle()
   await handoff()
   await handoff()
-  expect(notices[0]).toContain('Limit von 2')
+  expect(notices[0]).toContain('Limit of 2')
   // The limit restarted the count; without the prompt's reset the third handoff here would hit it again
   await handoff()
-  await $.prompt.submit({ text: 'weiter', origin: { kind: 'composer' } } as any)
+  await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' } } as any)
   await handoff()
   await handoff()
   expect(calls.filter((c) => c === 'submit:' + followUp('n')).length).toBe(5)
@@ -336,8 +336,8 @@ test('the debug log gets each fill report, the transcript no line for a threshol
   await $.tool.call(read)
   await step($)
   expect(logs).toEqual([
-    'debug: Kontextmeldung an Claude: 20 % (40000 Tokens)',
-    'debug: Kontextmeldung an Claude: 40 % (80000 Tokens)',
+    'debug: Fill report to Claude: 20 % (40000 tokens)',
+    'debug: Fill report to Claude: 40 % (80000 tokens)',
   ])
 })
 
@@ -374,23 +374,23 @@ test('a pending handoff holds back the instruction to hand off', async ($, on) =
 
 test('a dropped follow-up prompt stops the chain', async ($, on) => {
   const { clock, notices } = stubs(on, { submit: () => ({ drop: 'blocked' }) })
-  await $.tool.call(call({ mode: 'compact', next: 'weiter' }))
+  await $.tool.call(call({ mode: 'compact', next: 'go on' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(notices[0]).toContain('Prompt verworfen: blocked')
+  expect(notices[0]).toContain('Prompt dropped: blocked')
 })
 
 test('a failed command stops the chain and names the prompt that did not start', async ($, on) => {
   const { clock, calls, logs, notices } = stubs(on, {
     run: () => {
-      throw new Error('kaputt')
+      throw new Error('broken')
     },
   })
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'neue Aufgabe' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual([])
-  expect(notices[0]).toContain('Nicht gestarteter Prompt: neue Aufgabe')
+  expect(notices[0]).toContain('Prompt not started: new task')
   expect(logs[0]).toBe(notices[0])
 })
 
@@ -432,7 +432,7 @@ test('invalid stored settings fall back to the defaults and say so', async ($, o
   startStubs(on)
   stepStub(on)
   await $.session.start({ cwd: '.' } as any)
-  expect(logs[0]).toContain('Standardwerte')
+  expect(logs[0]).toContain('using the defaults')
   await step($)
   await $.turn.complete(turn())
   await clock.settle()
@@ -451,7 +451,7 @@ test('the pane saves a valid value and shows why an invalid one is refused', asy
   expect((await ui.find({ key: 'forceAt' }))?.text).toContain('60')
   await $.ui.input({ plugin: 'session-handoff', key: 'forceAt', text: '10' })
   expect(saved.length).toBe(1)
-  expect(await ui.find({ type: 'Text', text: 'Erzwingen muss über der Empfehlung liegen.' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Force at must be above recommend at.' })).toBeDefined()
 })
 
 const statsStore = (on: any, stored: object | undefined = undefined) => {
@@ -467,10 +467,10 @@ const statsStore = (on: any, stored: object | undefined = undefined) => {
 test('stats lines read a dash where nothing was measured', () => {
   const stats = emptyStats()
   expect(statsLines(stats)[0]).toBe('Handoffs: 0 (clear 0, compact 0)')
-  expect(statsLines(stats)[3]).toBe('Kontext beim Handoff: –, –')
+  expect(statsLines(stats)[3]).toBe('Context at handoff: –, –')
   addHandoff(stats, { mode: 'clear', cause: 'own', percent: 20, tokens: 200000, delay: null })
   addHandoff(stats, { mode: 'clear', cause: 'own', percent: 25, tokens: 250000, delay: null })
-  expect(statsLines(stats)[3]).toBe('Kontext beim Handoff: Ø 23 % (20–25 %), Ø 225.000 Tokens (200.000–250.000 Tokens)')
+  expect(statsLines(stats)[3]).toBe('Context at handoff: avg 23 % (20–25 %), avg 225,000 tokens (200,000–250,000 tokens)')
 })
 
 test('stored stats of another shape fall back field by field', () => {
