@@ -59,13 +59,12 @@ Run `/session-handoff-settings` to open a pane with these values. They are kept 
 | Recommend handoff at | 20 % | Fill at which Claude is advised once to plan a handoff; -1 turns it off |
 | Force handoff at | 40 % | Fill at which Claude is told once to hand off now; -1 turns it off |
 | Minimum tokens | 160000 | Tokens the context must hold before either threshold applies; -1 turns it off |
-| Max handoffs | -1 | Handoffs since your last prompt before the chain stops; -1 means no limit |
 
 ## Safeguards
 
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
-- A chain has no limit by default, so only Esc stops it. Set a maximum in `/session-handoff-settings`. A chain counts the handoffs since your last prompt; the mod's own prompts, follow-ups and threshold notes alike, don't start a new one.
-- If the follow-up prompt can't start or the handoff limit is reached, the chain stops. The message contains the prompt that didn't start.
+- A chain has no limit; Esc stops it. Each threshold note goes out once per crossing, so the mod itself pushes for one handoff per crossing at most.
+- If the follow-up prompt can't start, the chain stops. The message contains the prompt that didn't start.
 - Subagents can't call `session-handoff`.
 
 ## Measured savings

@@ -10,13 +10,10 @@ const TOOL = 'mcp__session-handoff__session-handoff'
 // Claude is told once to hand off now. -1 turns either off.
 // Both wait for the fill to reach `minTokens`, so a small window isn't handed off early; -1
 // turns that off.
-// `maxHandoffs` caps a chain; -1 means no cap.
 const SETTINGS_KEY = 'settings'
-const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
+const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000 }
 const SETTINGS_PANE = 'session-handoff-settings'
 const SETTINGS_COMMAND = 'session-handoff-settings'
-// Prompt origins that start a new chain: the user's own, typed or remote, and the SDK host's
-const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Pass on only instructions the user gave in this conversation; leave out your own working methods, such as how to run or read commands. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
@@ -32,8 +29,6 @@ let settings = { ...DEFAULTS }
 let paneError = null
 // The handoff Claude asked for in this turn
 let pending = null
-// Handoffs since the user's last prompt
-let handoffs = 0
 let reportedStep = -1
 // Whether the recommendation or the instruction went out since the fill last was below its threshold
 let isRecommendationSent = false
@@ -50,7 +45,6 @@ export function parseSettings(e) {
   const recommendAt = toNumber(e.recommendAt)
   const forceAt = toNumber(e.forceAt)
   const minTokens = toNumber(e.minTokens)
-  const maxHandoffs = toNumber(e.maxHandoffs)
   const isThreshold = (value) => Number.isInteger(value) && (value === -1 || (value >= 1 && value <= 100))
   if (!Number.isInteger(offset) || offset < 0 || offset > 100) return { error: 'Offset must be a whole number from 0 to 100.' }
   if (!Number.isInteger(interval) || interval < 1 || interval > 100) return { error: 'Interval must be a whole number from 1 to 100.' }
@@ -58,8 +52,7 @@ export function parseSettings(e) {
   if (!isThreshold(forceAt)) return { error: 'Force at must be a whole number from 1 to 100, or -1 for off.' }
   if (recommendAt !== -1 && forceAt !== -1 && forceAt <= recommendAt) return { error: 'Force at must be above recommend at.' }
   if (!Number.isInteger(minTokens) || (minTokens !== -1 && minTokens < 1)) return { error: 'Minimum tokens must be a whole number of at least 1, or -1 for off.' }
-  if (!Number.isInteger(maxHandoffs) || maxHandoffs < -1) return { error: 'Max handoffs must be a whole number of at least 0, or -1 for no limit.' }
-  return { settings: { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } }
+  return { settings: { offset, interval, recommendAt, forceAt, minTokens } }
 }
 
 async function loadSettings($) {
@@ -234,13 +227,6 @@ export function register(on) {
     return next(e)
   })
 
-  // Starts a new chain at each prompt from the user or the SDK host; the mod's own prompts and
-  // notifications continue the current one
-  on('prompt.submit', async ($, e, next) => {
-    if (USER_ORIGINS.has(e.origin?.kind)) handoffs = 0
-    return next(e)
-  })
-
   // Checks the thresholds before each main-session step: a due note aborts the turn and follows as a
   // prompt. Claude reads a note attached to a tool result as text of unclear origin and tends to pass
   // over it, while a prompt of its own shows in the transcript as the plugin's message.
@@ -279,20 +265,14 @@ export function register(on) {
     return { result: 'Recorded. End your turn now without further tool calls.' }
   })
 
-  // After each main-session turn: carries out the pending handoff, or stops the chain on Esc or at the handoff limit
+  // After each main-session turn: carries out the pending handoff, or drops it on Esc
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
     const request = pending
     pending = null
-    // An interrupted turn drops the request, so Esc reliably stops the chain. The count stays: after Esc
-    // only the user's next prompt goes on, which starts a new chain, and a note's abort continues this one.
+    // An interrupted turn drops the request, so Esc reliably stops the chain
     if (e.isAborted || !request) return result
-    if (++handoffs > settings.maxHandoffs && settings.maxHandoffs !== -1) {
-      handoffs = 0
-      stop($, 'Limit of ' + settings.maxHandoffs + ' handoffs reached | Prompt not started: ' + request.next)
-      return result
-    }
     // Run after this hook returns: both commands wait for an idle session
     $.clock.after(0, () => handoff($, request))
     return result
@@ -309,7 +289,7 @@ export function register(on) {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== SETTINGS_PANE) return next(e)
     const { Box, Text, Input } = $.ui.resolve(e)
-    const { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } = settings
+    const { offset, interval, recommendAt, forceAt, minTokens } = settings
     const off = (value, text) => (value === -1 ? 'Off' : text) + ' · -1 means off'
     return Box({
       flexDirection: 'column',
@@ -324,8 +304,6 @@ export function register(on) {
         Text({ dimColor: true, children: off(forceAt, 'One instruction to Claude at ' + forceAt + ' % to hand off at once') }),
         Input({ key: 'minTokens', label: 'Minimum tokens: ', value: String(minTokens), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'minTokens', value) }),
         Text({ dimColor: true, children: off(minTokens, 'Recommend and force apply only from ' + minTokens + ' tokens in context on') }),
-        Input({ key: 'maxHandoffs', label: 'Max handoffs per chain: ', value: String(maxHandoffs), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'maxHandoffs', value) }),
-        Text({ dimColor: true, children: maxHandoffs === -1 ? 'No limit · -1 means no limit' : 'Chain stops after ' + maxHandoffs + ' handoffs · -1 means no limit' }),
         paneError ? Text({ color: 'red', children: paneError }) : null,
       ],
     })

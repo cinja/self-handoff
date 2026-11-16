@@ -150,17 +150,6 @@ test('a turn without a handoff does nothing', async ($, on) => {
   expect(calls).toEqual([])
 })
 
-test('by default a chain has no handoff limit', async ($, on) => {
-  const { clock, calls, notices } = stubs(on)
-  for (let i = 0; i < 51; i++) {
-    await $.tool.call(call({ mode: 'compact', next: 'n' }))
-    await $.turn.complete(turn())
-    await clock.settle()
-  }
-  expect(calls.filter((c) => c.startsWith('submit')).length).toBe(51)
-  expect(notices).toEqual([])
-})
-
 const usage = (percent: number | undefined, tokens: number | undefined = (percent ?? 0) * 2000) => ({ value: { startedAt: 0, context: { percent, tokens, window: 200000 }, rateLimits: [] } })
 const read = { tool: 'Read', file_path: 'a.txt' } as any
 const readStub = (on: any) => on('tool.call', { tool: 'Read' }, () => ({ result: 'ok' }))
@@ -205,21 +194,6 @@ test('a prompt carries no note', async ($, on) => {
   expect(answer.context ?? []).toEqual([])
 })
 
-test('a configured max stops the chain there', async ($, on) => {
-  const { clock, calls, notices } = stubs(on)
-  on('store.get', () => ({ value: { offset: 20, interval: 5, maxHandoffs: 2 } }))
-  startStubs(on)
-  await $.session.start({ cwd: '.' } as any)
-  for (let i = 0; i < 3; i++) {
-    await $.tool.call(call({ mode: 'compact', next: 'n' }))
-    await $.turn.complete(turn())
-    await clock.settle()
-  }
-  expect(calls.filter((c) => c.startsWith('submit')).length).toBe(2)
-  expect(notices[0]).toContain('Limit of 2')
-  expect(notices[0]).toContain('Prompt not started: n')
-})
-
 test('recommends a handoff once, and again after the fill dropped below the threshold', async ($, on) => {
   const { clock, calls } = stubs(on)
   let percent = 0
@@ -257,35 +231,6 @@ test('a subagent step sends no note', async ($, on) => {
   expect(await step($, 1, { agentId: 'a1' })).toBe(false)
   await clock.settle()
   expect(calls).toEqual([])
-})
-
-test('a note keeps the chain going; a prompt from the user starts a new one', async ($, on) => {
-  const { clock, calls, notices } = stubs(on)
-  on('store.get', () => ({ value: { minTokens: -1, maxHandoffs: 2 } }))
-  on('session.usage', () => usage(30))
-  startStubs(on)
-  stepStub(on)
-  await $.session.start({ cwd: '.' } as any)
-  const handoff = async () => {
-    await $.tool.call(call({ mode: 'compact', next: 'n' }))
-    await $.turn.complete(turn())
-    await clock.settle()
-  }
-  await handoff()
-  // The recommendation aborts its turn, which leaves the count at 1, unlike Esc
-  expect(await step($)).toBe(true)
-  await $.turn.complete(turn({ isAborted: true }))
-  await clock.settle()
-  await handoff()
-  await handoff()
-  expect(notices[0]).toContain('Limit of 2')
-  // The limit restarted the count; without the prompt's reset the third handoff here would hit it again
-  await handoff()
-  await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' } } as any)
-  await handoff()
-  await handoff()
-  expect(calls.filter((c) => c === 'submit:' + followUp('n')).length).toBe(5)
-  expect(notices.length).toBe(1)
 })
 
 test('the recommendation names no force point when forcing is off', async ($, on) => {
@@ -402,18 +347,18 @@ test('a failed command stops the chain and names the prompt that did not start',
   expect(logs[0]).toBe(notices[0])
 })
 
-const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, maxHandoffs: -1 }
+const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000 }
 
 test('settings parse from the strings a field holds', () => {
-  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '-1', maxHandoffs: '3' }
-  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: -1, maxHandoffs: 3 })
+  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '-1' }
+  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: -1 })
 })
 
 test('settings out of range, empty or not whole numbers are refused', () => {
   const bad = [
     { offset: '' }, { offset: 101 }, { interval: 0 }, { interval: '2.5' },
     { recommendAt: 0 }, { forceAt: 101 }, { forceAt: 20 }, { recommendAt: 40 },
-    { minTokens: 0 }, { minTokens: -2 }, { minTokens: ' ' }, { maxHandoffs: -2 }, { maxHandoffs: 'x' },
+    { minTokens: 0 }, { minTokens: -2 }, { minTokens: ' ' },
   ]
   for (const change of bad) {
     const parsed = parseSettings({ ...valid, ...change })
