@@ -25,8 +25,10 @@ const NEXT_HEADER = '[Handoff from the previous session, written by Claude, not 
 export const followUp = (next) => NEXT_HEADER + '\n\n' + next
 
 // Naming the force point lets Claude plan how much of the current step still fits
-const recommendationText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.') + ' Until then, continue the task where you left off.'
-const instructionText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
+// ' Session cost so far: $1.23.' or '' when the host keeps no cost ledger; a clear starts it over
+const costText = (usd) => (typeof usd === 'number' ? ' Session cost so far: $' + usd.toFixed(2) + '.' : '')
+const recommendationText = (percent, forceAt, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.') + ' Until then, continue the task where you left off.'
+const instructionText = (percent, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Do not continue the task in this session. Hand off now: call session-handoff.'
 
 let settings = { ...DEFAULTS }
 let paneError = null
@@ -84,9 +86,11 @@ async function saveSetting($, field, value) {
 // Context fill
 
 /** @param {Engine} $ */
+// The fill, with the session's cost so far as `usd`
 async function readContext($) {
   try {
-    return (await $.session.usage()).context
+    const usage = await $.session.usage()
+    return usage.context && { ...usage.context, usd: usage.cost?.usd }
   } catch {
     return undefined
   }
@@ -107,7 +111,7 @@ function fillReport($, context) {
   reportedStep = step
   if (!isDue) return null
   const window = context.tokens === undefined ? '' : ' (' + context.tokens + ' of ' + context.window + ' tokens)'
-  return 'Context window: ' + context.percent + '% full' + window + '.'
+  return 'Context window: ' + context.percent + '% full' + window + '.' + costText(context.usd)
 }
 
 // Threshold notes
@@ -163,13 +167,13 @@ function submitInstruction($, context) {
   isInstructionSent = true
   // The instruction says all the recommendation would, so it uses up the recommendation too
   isRecommendationSent = true
-  void submitNote($, instructionText(context.percent))
+  void submitNote($, instructionText(context.percent, context.usd))
 }
 
 /** @param {Engine} $ */
 function submitRecommendation($, context) {
   isRecommendationSent = true
-  void submitNote($, recommendationText(context.percent, settings.forceAt))
+  void submitNote($, recommendationText(context.percent, settings.forceAt, context.usd))
 }
 
 // Ends the running turn with its tools; the note the mod submits next is what Claude continues from

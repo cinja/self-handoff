@@ -40,7 +40,7 @@ Each handoff normally starts a new session, also within one large task. A new se
 
 ### Context reports
 
-The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note goes after a tool result, and only Claude sees it. A prompt gets none, because the fill is the last response's and a prompt can't change it. After a compact or clear the fill drops and the reports start over.
+The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note goes after a tool result, and only Claude sees it. A prompt gets none, because the fill is the last response's and a prompt can't change it. After a compact or clear the fill drops and the reports start over. Each report and each threshold note also names the session's cost so far, as `/cost` totals it; a clear starts the cost over.
 
 Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, Claude is told once to stop the task and hand off now. Each fires once and rearms after a clear, a compaction or a resume, whether typed, automatic or the mod's own. Before Claude's next step, the mod aborts the turn, as Esc would but without the interruption marker, and sends the note as a prompt of its own, because Claude tends to pass over a note attached to a tool result. The advice names the force threshold and tells Claude to continue the task until then.
 

@@ -209,6 +209,24 @@ test('the force threshold tells Claude once to hand off, in place of the recomme
   expect(calls).toEqual(['submit:The context window is 85% full. Do not continue the task in this session. Hand off now: call session-handoff.'])
 })
 
+test('the fill report and both notes name the session cost when the host keeps one', async ($, on) => {
+  const { clock, calls } = stubs(on)
+  let percent = 20
+  on('session.usage', () => ({ value: { ...usage(percent).value, cost: { usd: 1.234 } } }))
+  on('store.get', () => ({ value: { minTokens: -1 } }))
+  startStubs(on)
+  readStub(on)
+  stepStub(on)
+  await $.session.start({ cwd: '.' } as any)
+  const answer: any = await $.tool.call(read)
+  expect(answer.context?.[0]).toBe('Context window: 20% full (40000 of 200000 tokens). Session cost so far: $1.23.')
+  await step($)
+  percent = 40
+  await step($)
+  await clock.settle()
+  expect(calls.map((call) => call.match(/^submit:The context window is \d+% full\. Session cost so far: \$1\.23\. (Plan|Do not)/)?.[1])).toEqual(['Plan', 'Do not'])
+})
+
 test('a subagent step sends no note', async ($, on) => {
   const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
