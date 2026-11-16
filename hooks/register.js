@@ -1,5 +1,5 @@
-// Gives Claude a handoff tool. The tool only records the request, because a session
-// can't be compacted or cleared mid-turn; turn.complete carries it out afterwards.
+// Gives Claude a handoff tool. The tool starts the handoff just after its hook returns; the
+// commands wait for an idle session, so they run after the turn.
 //   compact: same task, smaller context, same session
 //   clear:   new task, new session; the old one stays available through /resume
 
@@ -30,10 +30,8 @@ const instructionText = (percent) => 'The context window is ' + percent + '% ful
 
 let settings = { ...DEFAULTS }
 let paneError = null
-// The handoff Claude asked for in this turn
-let pending = null
 let reportedStep = -1
-// Whether the recommendation or the instruction went out since the fill last was below its threshold
+// Whether the recommendation or the instruction went out since the last clear, compact or resume
 let isRecommendationSent = false
 let isInstructionSent = false
 
@@ -108,9 +106,6 @@ function fillReport($, context) {
   const isDue = step > reportedStep
   reportedStep = step
   if (!isDue) return null
-  // Every interval would crowd the transcript, so the reports go to the debug log alone
-  const tokens = context.tokens === undefined ? '' : ' (' + context.tokens + ' tokens)'
-  $.ui.log('Fill report to Claude: ' + context.percent + ' %' + tokens, { to: 'debug' })
   const window = context.tokens === undefined ? '' : ' (' + context.tokens + ' of ' + context.window + ' tokens)'
   return 'Context window: ' + context.percent + '% full' + window + '.'
 }
@@ -125,11 +120,27 @@ function isPast(context, threshold) {
   return isFloorReached && context.percent >= threshold
 }
 
-// Each note goes out once and rearms when the fill drops below its threshold, as after a compact
-function rearmNotes(context) {
-  if (!context) return
-  if (!isPast(context, settings.forceAt)) isInstructionSent = false
-  if (!isPast(context, settings.recommendAt)) isRecommendationSent = false
+function resetNotes() {
+  isRecommendationSent = false
+  isInstructionSent = false
+}
+
+// session.end hook: a clear or resume, typed or the mod's own, starts on a fresh context in the
+// same process, so both notes may go out again
+/** @type {import('claude-code').Hook<'session.end'>} */
+const resetNotesOnEnd = async ($, e, next) => {
+  const result = await next(e)
+  if (e.reason === 'clear' || e.reason === 'resume') resetNotes()
+  return result
+}
+
+// session.compact hook: a compaction of the main conversation, by any trigger, rearms both notes.
+// A precompute installs nothing, and a subagent's compaction leaves the main context as it is.
+/** @type {import('claude-code').Hook<'session.compact'>} */
+const resetNotesOnCompact = async ($, e, next) => {
+  const result = await next(e)
+  if (e.trigger !== 'precompute' && e.agentId === undefined && !('skip' in result)) resetNotes()
+  return result
 }
 
 const shouldSubmitInstruction = (context) => isPast(context, settings.forceAt) && !isInstructionSent
@@ -191,9 +202,7 @@ function stop($, reason) {
 async function handoff($, request) {
   try {
     if (request.mode === 'clear') {
-      const previous = await $.session.id()
       await $.command.run({ command: 'clear' })
-      $.ui.log('New session started. Previous session: claude --resume ' + previous)
       // A session started without a typed prompt gets no title of its own and would be hard to find.
       // A missing title costs only findability, so the chain goes on without it.
       await $.command.run({ command: 'rename', args: request.title }).catch((error) => {
@@ -241,23 +250,6 @@ export function register(on) {
     return next(e)
   })
 
-  // Checks the thresholds before each main-session step: a due note aborts the turn and follows as a
-  // prompt. Claude reads a note attached to a tool result as text of unclear origin and tends to pass
-  // over it, while a prompt of its own shows in the transcript as the plugin's message.
-  on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined || pending) return yield* next(e)
-    const context = await readContext($)
-    rearmNotes(context)
-    if (shouldSubmitInstruction(context)) {
-      await abortTurn($, e.turnId)
-      submitInstruction($, context)
-    } else if (shouldSubmitRecommendation(context)) {
-      await abortTurn($, e.turnId)
-      submitRecommendation($, context)
-    }
-    return yield* next(e)
-  })
-
   // Appends a due fill report to the result of each main-session tool call except the handoff tool.
   // Hook context reaches the model only with a tool result or a prompt; a prompt can't move the fill,
   // which is the last response's, so the reports ride on tool results alone.
@@ -268,29 +260,37 @@ export function register(on) {
     return report ? { ...result, context: [...(result.context ?? []), report] } : result
   })
 
-  // Handles the session-handoff tool: validates the request and keeps it as pending.
-  // Answering here means no permission prompt; the tool only records the request.
-  on('tool.call', { tool: TOOL }, async (_, e) => {
-    if (e.agentId !== undefined) return { result: 'Error: session-handoff is only allowed in the main session.' }
-    if (pending) return { result: 'Error: a handoff is already recorded. End your turn now.' }
-    const { request, error } = parseRequest(e)
-    if (error) return { result: 'Error: ' + error }
-    pending = request
-    return { result: 'Recorded. End your turn now without further tool calls.' }
+  // Checks the thresholds before each main-session step: a due note aborts the turn and follows as a
+  // prompt. Claude reads a note attached to a tool result as text of unclear origin and tends to pass
+  // over it, while a prompt of its own shows in the transcript as the plugin's message.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) return yield* next(e)
+    const context = await readContext($)
+    if (shouldSubmitInstruction(context)) {
+      await abortTurn($, e.turnId)
+      submitInstruction($, context)
+    } else if (shouldSubmitRecommendation(context)) {
+      await abortTurn($, e.turnId)
+      submitRecommendation($, context)
+    }
+    return yield* next(e)
   })
 
-  // After each main-session turn: carries out the pending handoff, or drops it on Esc
-  on('turn.complete', async ($, e, next) => {
-    const result = await next(e)
-    if (e.agentId !== undefined) return result
-    const request = pending
-    pending = null
-    // An interrupted turn drops the request, so Esc reliably stops the chain
-    if (e.isAborted || !request) return result
-    // Run after this hook returns: both commands wait for an idle session
+  // Handles the session-handoff tool: validates the request and starts the handoff.
+  // Answering here means no permission prompt.
+  on('tool.call', { tool: TOOL }, async ($, e) => {
+    if (e.agentId !== undefined) return { deny: 'Session-handoff is only allowed in the main session.' }
+    const { request, error } = parseRequest(e)
+    if (error) return { deny: error }
+    // The engine refuses command.run from inside a tool.call hook, awaited or not, so the handoff
+    // starts after this hook returns; the commands themselves wait for an idle session
     $.clock.after(0, () => handoff($, request))
-    return result
+    return { result: 'Queued. End your turn now without further tool calls.' }
   })
+
+  // A clear, compaction or resume, typed, automatic or the mod's own, lets both threshold notes go out again
+  on('session.end', resetNotesOnEnd)
+  on('session.compact', resetNotesOnCompact)
 
   // /session-handoff-settings: opens the settings pane
   on('command.run', { command: SETTINGS_COMMAND }, async ($) => {

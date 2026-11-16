@@ -17,7 +17,6 @@ function stubs(on: any, fail: { run?: (command: string) => void; submit?: () => 
   const logs: string[] = []
   const notices: string[] = []
   on('turn.complete', () => ({ text: '' }))
-  on('session.id', () => ({ value: 'old-session' }))
   on('command.run', ($: any, e: any) => {
     fail.run?.(e.command)
     calls.push(e.command + ':' + (e.args ?? ''))
@@ -56,13 +55,12 @@ test('compact runs after the turn, then continues with next', async ($, on) => {
   expect(calls).toEqual(['compact:Plan', 'submit:' + followUp('go on')])
 })
 
-test('clear runs after the turn and logs how to resume the old session', async ($, on) => {
-  const { clock, calls, logs } = stubs(on)
+test('clear runs after the turn, renames the new session, then continues with next', async ($, on) => {
+  const { clock, calls } = stubs(on)
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('new task')])
-  expect(logs[0]).toContain('claude --resume old-session')
 })
 
 test('the follow-up prompt says it was written by Claude, not by the user', async ($, on) => {
@@ -105,42 +103,11 @@ test('invalid input is returned to Claude and records nothing', async ($, on) =>
   ]
   for (const input of inputs) {
     const answer: any = await $.tool.call(call(input))
-    expect(answer.result).toMatch(/^Error/)
+    expect(typeof answer.deny).toBe('string')
   }
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual([])
-})
-
-test('a second handoff in one turn is refused and the first one stands', async ($, on) => {
-  const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'first' }))
-  const answer: any = await $.tool.call(call({ mode: 'clear', title: 'T', next: 'second' }))
-  expect(answer.result).toMatch(/^Error/)
-  await $.turn.complete(turn())
-  await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('first')])
-})
-
-test('an aborted turn drops the request', async ($, on) => {
-  const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
-  await $.turn.complete(turn({ isAborted: true }))
-  await clock.settle()
-  await $.turn.complete(turn())
-  await clock.settle()
-  expect(calls).toEqual([])
-})
-
-test('a subagent turn neither triggers nor drops the request', async ($, on) => {
-  const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
-  await $.turn.complete(turn({ agentId: 'a1' }))
-  await clock.settle()
-  expect(calls).toEqual([])
-  await $.turn.complete(turn())
-  await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('n')])
 })
 
 test('a turn without a handoff does nothing', async ($, on) => {
@@ -194,8 +161,11 @@ test('a prompt carries no note', async ($, on) => {
   expect(answer.context ?? []).toEqual([])
 })
 
-test('recommends a handoff once, and again after the fill dropped below the threshold', async ($, on) => {
+test('recommends a handoff once, and again only after a clear, compaction or resume', async ($, on) => {
   const { clock, calls } = stubs(on)
+  on('session.end', ($: any, e: any) => ({ sessionId: e.sessionId }))
+  const messages = [{ role: 'user' as const, text: 'summary', toolUses: [] }]
+  on('session.compact', ($: any, e: any) => (e.instructions === 'veto' ? { skip: 'vetoed' } : { messages }))
   let percent = 0
   on('session.usage', () => usage(percent))
   on('store.get', () => ({ value: { minTokens: -1 } }))
@@ -203,14 +173,29 @@ test('recommends a handoff once, and again after the fill dropped below the thre
   stepStub(on)
   await $.session.start({ cwd: '.' } as any)
   const hits: boolean[] = []
-  for (const value of [15, 20, 25, 10, 22]) {
+  const stepAt = async (value: number) => {
     percent = value
     hits.push(await step($))
   }
-  expect(hits).toEqual([false, true, false, false, true])
+  for (const value of [15, 20, 25, 10, 22]) await stepAt(value)
+  // Neither a precompute, a subagent's compaction nor a vetoed one rearms the notes
+  await $.session.compact({ trigger: 'precompute', messages })
+  await $.session.compact({ trigger: 'auto', agentId: 'a', messages })
+  await $.session.compact({ trigger: 'manual', instructions: 'veto', messages })
+  await stepAt(22)
+  await $.session.compact({ trigger: 'auto', messages })
+  await stepAt(22)
+  await $.session.end({ reason: 'clear', sessionId: 's' } as any)
+  await stepAt(23)
+  // Leaving the session ends it without a fresh context
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 's' } as any)
+  await stepAt(23)
+  await $.session.end({ reason: 'resume', sessionId: 's' } as any)
+  await stepAt(24)
+  expect(hits).toEqual([false, true, false, false, false, false, true, true, false, true])
   await clock.settle()
   const note = (percent: number) => 'submit:The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further. At 40% you will be told to hand off at once. Until then, continue the task where you left off.'
-  expect(calls).toEqual([note(20), note(22)])
+  expect(calls).toEqual([note(20), note(22), note(23), note(24)])
 })
 
 test('the force threshold tells Claude once to hand off, in place of the recommendation', async ($, on) => {
@@ -265,7 +250,7 @@ test('the first step after a prompt ends the turn for a due note too', async ($,
   expect(calls.at(-1)).toContain('Hand off now')
 })
 
-test('the debug log gets each fill report, the transcript no line for a threshold note', async ($, on) => {
+test('neither a fill report nor a threshold note logs a line', async ($, on) => {
   let percent = 0
   on('session.usage', () => usage(percent))
   on('store.get', () => ({ value: { minTokens: -1 } }))
@@ -288,10 +273,7 @@ test('the debug log gets each fill report, the transcript no line for a threshol
   percent = 40
   await $.tool.call(read)
   await step($)
-  expect(logs).toEqual([
-    'debug: Fill report to Claude: 20 % (40000 tokens)',
-    'debug: Fill report to Claude: 40 % (80000 tokens)',
-  ])
+  expect(logs).toEqual([])
 })
 
 test('below the token floor neither threshold applies', async ($, on) => {
@@ -316,13 +298,6 @@ test('without a token count the percentages decide alone', async ($, on) => {
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls[0]).toContain('Plan a session handoff')
-})
-
-test('a pending handoff holds back the instruction to hand off', async ($, on) => {
-  on('session.usage', () => usage(85))
-  stepStub(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
-  expect(await step($)).toBe(false)
 })
 
 test('a dropped follow-up prompt stops the chain', async ($, on) => {
