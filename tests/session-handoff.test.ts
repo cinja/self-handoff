@@ -226,9 +226,9 @@ test('recommends a handoff once, and again after the fill dropped below the thre
     hits.push(isEnded(await step($)))
   }
   expect(hits).toEqual([false, true, false, false, true])
-  await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['submit:The context window is 22% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further. At 40% you will be told to hand off at once. Until then, continue the task where you left off.'])
+  const note = (percent: number) => 'submit:The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further. At 40% you will be told to hand off at once. Until then, continue the task where you left off.'
+  expect(calls).toEqual([note(20), note(22)])
 })
 
 test('the force threshold tells Claude once to hand off, in place of the recommendation', async ($, on) => {
@@ -242,18 +242,42 @@ test('the force threshold tells Claude once to hand off, in place of the recomme
   expect(calls).toEqual(['submit:The context window is 85% full. Do not continue the task in this session. Hand off now: call session-handoff.'])
 })
 
-test('a subagent step and an aborted turn send no note', async ($, on) => {
+test('a subagent step sends no note', async ($, on) => {
   const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
   stepStub(on)
   expect(isEnded(await step($, 1, { agentId: 'a1' }))).toBe(false)
-  expect(isEnded(await step($))).toBe(true)
-  await $.turn.complete(turn({ isAborted: true }))
-  await clock.settle()
-  // A note from an ended turn never reaches the next one
-  await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual([])
+})
+
+test('a note keeps the chain going; a prompt from the user starts a new one', async ($, on) => {
+  const { clock, calls, notices } = stubs(on)
+  on('store.get', () => ({ value: { minTokens: -1, maxHandoffs: 2 } }))
+  on('session.usage', () => usage(30))
+  startStubs(on)
+  stepStub(on)
+  await $.session.start({ cwd: '.' } as any)
+  const handoff = async () => {
+    await $.tool.call(call({ mode: 'compact', next: 'n' }))
+    await $.turn.complete(turn())
+    await clock.settle()
+  }
+  await handoff()
+  // The recommendation's turn has no handoff and leaves the count at 1
+  expect(isEnded(await step($))).toBe(true)
+  await $.turn.complete(turn())
+  await clock.settle()
+  await handoff()
+  await handoff()
+  expect(notices[0]).toContain('Limit von 2')
+  // The limit restarted the count; without the prompt's reset the third handoff here would hit it again
+  await handoff()
+  await $.prompt.submit({ text: 'weiter', origin: { kind: 'composer' } } as any)
+  await handoff()
+  await handoff()
+  expect(calls.filter((c) => c === 'submit:' + followUp('n')).length).toBe(5)
+  expect(notices.length).toBe(1)
 })
 
 test('the recommendation names no force point when forcing is off', async ($, on) => {

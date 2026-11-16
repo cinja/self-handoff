@@ -59,7 +59,7 @@ Run `/session-handoff-settings` to open a pane with these values. They are kept 
 | Recommend handoff at | 20 % | Fill at which Claude is advised once to plan a handoff; -1 turns it off |
 | Force handoff at | 40 % | Fill at which Claude is told once to hand off now; -1 turns it off |
 | Minimum tokens | 160000 | Tokens the context must hold before either threshold applies; -1 turns it off |
-| Max handoffs | -1 | Consecutive handoffs before the chain stops; -1 means no limit |
+| Max handoffs | -1 | Handoffs since your last prompt before the chain stops; -1 means no limit |
 
 ### Statistics
 
@@ -75,7 +75,7 @@ The totals are kept between sessions; the chain's stats last until Claude Code e
 ## Safeguards
 
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
-- A chain has no limit by default, so only Esc stops it. Set a maximum of consecutive handoffs in `/session-handoff-settings`.
+- A chain has no limit by default, so only Esc stops it. Set a maximum in `/session-handoff-settings`. A chain counts the handoffs since your last prompt; the mod's own prompts, follow-ups and threshold notes alike, don't start a new one.
 - If the follow-up prompt can't start or the handoff limit is reached, the chain stops. The message contains the prompt that didn't start.
 - Subagents can't call `session-handoff`.
 
@@ -117,7 +117,7 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 - **A vetoed compaction goes unnoticed.** If another mod's hook skips the compaction, the follow-up prompt still starts.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once per crossing.
-- **A threshold note ends the turn.** The note takes the place of Claude's next step, the first one after your prompt included, and costs a new prompt, also in an interactive session; your prompt stays in the conversation, before the note. A note whose turn you end with Esc is dropped and not sent again for that crossing.
+- **A threshold note ends the turn.** The note takes the place of Claude's next step, the first one after your prompt included, and costs a new prompt, also in an interactive session; your prompt stays in the conversation, before the note.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
 - **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule. The prefix line puts the loaded instructions ahead of such copies.

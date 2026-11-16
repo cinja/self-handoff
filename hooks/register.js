@@ -19,6 +19,8 @@ const SETTINGS_COMMAND = 'session-handoff-settings'
 const STATS_KEY = 'stats'
 const STATS_PANE = 'session-handoff-stats'
 const STATS_COMMAND = 'session-handoff-stats'
+// Prompt origins that start a new chain: the user's own, typed or remote, and the SDK host's
+const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Pass on only instructions the user gave in this conversation; leave out your own working methods, such as how to run or read commands. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
@@ -27,6 +29,7 @@ const NEXT_HEADER = '[Handoff from the previous session, written by Claude, not 
 export const followUp = (next) => NEXT_HEADER + '\n\n' + next
 
 let pending = null
+// Handoffs since the user's last prompt or Esc
 let handoffs = 0
 let settings = { ...DEFAULTS }
 let reportedStep = -1
@@ -38,8 +41,6 @@ let total = emptyStats()
 // Since the first threshold note: the tokens then and the model steps after it
 let advice = null
 let isResetArmed = false
-// A threshold note whose turn a step ended; turn.complete sends it as a prompt
-let interrupted = null
 
 // Naming the force point lets Claude plan how much of the current step still fits
 const recommendText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
@@ -250,6 +251,15 @@ function stop($, reason) {
   $.ui.notify('Kette gestoppt: ' + reason)
 }
 
+async function submitNote($, note) {
+  try {
+    const submitted = await $.prompt.submit({ text: note })
+    if (submitted?.drop) $.ui.log('Hinweis verworfen: ' + submitted.drop)
+  } catch (error) {
+    $.ui.log('Hinweis nicht gesendet: ' + String(error?.message ?? error))
+  }
+}
+
 async function handoff($, request) {
   try {
     if (request.mode === 'clear') {
@@ -323,7 +333,7 @@ export function register(on) {
   })
 
   // Checks the thresholds before each main-session step: a due note ends the turn in place of the step
-  // and waits for turn.complete; every other step passes and counts for the delay stats.
+  // and is sent as a prompt; every other step passes and counts for the delay stats.
   // Claude reads a note attached to a tool result as text of unclear origin and tends to pass over it,
   // so the note follows as a prompt of its own, which the transcript shows as the plugin's message.
   on('turn.step', async function* ($, e, next) {
@@ -331,7 +341,8 @@ export function register(on) {
     if (!pending) {
       const note = thresholdNote(await readContext($))
       if (note) {
-        interrupted = note
+        // A plugin's prompt runs once the session is idle, so it follows the turn this step ends
+        $.clock.after(0, () => submitNote($, note))
         return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
       }
     }
@@ -339,6 +350,13 @@ export function register(on) {
     // A step counts once however many tools it calls; a step without a response doesn't count
     if (advice && result.stopReason !== null) advice.steps++
     return result
+  })
+
+  // Starts a new chain at each prompt from the user or the SDK host; the mod's own prompts and
+  // notifications continue the current one
+  on('prompt.submit', async ($, e, next) => {
+    if (USER_ORIGINS.has(e.origin?.kind)) handoffs = 0
+    return next(e)
   })
 
   // /session-handoff-settings: opens the settings pane
@@ -429,26 +447,19 @@ export function register(on) {
     return { result: 'Recorded. End your turn now without further tool calls.' }
   })
 
-  // After each main-session turn: sends a threshold note that ended the turn, or carries out the pending handoff,
-  // or stops the chain on Esc or at the handoff limit
+  // After each main-session turn: carries out the pending handoff, or stops the chain on Esc or at the handoff limit
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
     const request = pending
     pending = null
-    const note = interrupted
-    interrupted = null
-    // The note continues the same chain, so the handoff count stays; turn.step sets none while a handoff is pending
-    if (note && !e.isAborted) {
-      $.clock.after(0, () => $.prompt.submit({ text: note }).catch((error) => $.ui.log('Hinweis nicht gesendet: ' + String(error?.message ?? error))))
-      return result
-    }
     // An interrupted turn drops the request, so Esc reliably stops the chain
-    if (e.isAborted || !request) {
+    if (e.isAborted) {
       if (request) void record($, (stats) => addStop(stats, 'aborted'))
       handoffs = 0
       return result
     }
+    if (!request) return result
     if (handoffs === 0) chain = emptyStats()
     if (++handoffs > settings.maxHandoffs && settings.maxHandoffs !== -1) {
       handoffs = 0
