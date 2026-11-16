@@ -33,8 +33,9 @@ let pending = null
 let handoffs = 0
 let settings = { ...DEFAULTS }
 let reportedStep = -1
-let isRecommended = false
-let isForced = false
+// Whether the recommendation or the instruction went out since the fill last was below its threshold
+let isRecommendationSent = false
+let isInstructionSent = false
 let paneError = null
 let chain = emptyStats()
 let total = emptyStats()
@@ -43,8 +44,8 @@ let advice = null
 let isResetArmed = false
 
 // Naming the force point lets Claude plan how much of the current step still fits
-const recommendText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
-const forceText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
+const recommendationText = (percent, forceAt) => 'The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.') + ' Until then, continue the task where you left off.'
+const instructionText = (percent) => 'The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
 // The fill as the debug log shows it
 const fillText = (context) => context.percent + ' %' + (context.tokens === undefined ? '' : ' (' + context.tokens + ' tokens)')
 
@@ -74,8 +75,6 @@ export function parseSettings(e) {
   if (!Number.isInteger(maxHandoffs) || maxHandoffs < -1) return { error: 'Max handoffs must be a whole number of at least 0, or -1 for no limit.' }
   return { settings: { offset, interval, recommendAt, forceAt, minTokens, maxHandoffs } }
 }
-
-const isReached = (percent, threshold) => threshold !== -1 && typeof percent === 'number' && percent >= threshold
 
 // Declared as functions, because the module state above is built from them before this line runs
 function emptyRange() {
@@ -196,29 +195,51 @@ function fillReport($, context) {
   return 'Context window: ' + context.percent + '% full' + tokens + '.'
 }
 
-// The recommendation or the instruction to hand off; null when neither is due.
-// Each stage fires once and rearms when the fill drops below it, as after a compact.
-// The note arrives as a prompt of its own, in place of the task's next step.
-function thresholdNote(context) {
-  if (!context) return null
-  const { percent } = context
-  let note = null
-  // A host that reports no token count can't be held to the floor, so the percentages decide
+// Whether the fill is at or past a threshold; -1 is off. Both thresholds wait for the token floor;
+// a host that reports no token count can't be held to it, so the percentages decide.
+function isPast(context, threshold) {
+  if (!context || threshold === -1 || typeof context.percent !== 'number') return false
   const isFloorReached = settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
-  const isForceReached = isFloorReached && isReached(percent, settings.forceAt)
-  const isForce = isForceReached && !isForced && !pending
-  if (isForce) note = forceText(percent)
-  isForced = isForceReached && (isForced || isForce)
-  // Forcing says all the recommendation would, so it uses up the recommendation too
-  const isRecommendReached = isFloorReached && isReached(percent, settings.recommendAt)
-  const isRecommend = isRecommendReached && !isRecommended && !isForce && !pending
-  if (isRecommend) note = recommendText(percent, settings.forceAt) + ' Until then, continue the task where you left off.'
-  isRecommended = isRecommendReached && (isRecommended || isRecommend || isForce)
-  if (note && !advice) advice = { tokens: context.tokens, steps: 0 }
-  // Once the fill dropped below both thresholds, a later note starts a new delay
-  if (!isRecommended && !isForced) advice = null
-  return note
+  return isFloorReached && context.percent >= threshold
 }
+
+// Each note goes out once and rearms when the fill drops below its threshold, as after a compact
+function rearmNotes(context) {
+  if (!context) return
+  if (!isPast(context, settings.forceAt)) isInstructionSent = false
+  if (!isPast(context, settings.recommendAt)) isRecommendationSent = false
+  // Once the fill dropped below both thresholds, a later note starts a new delay
+  if (!isRecommendationSent && !isInstructionSent) advice = null
+}
+
+const shouldSubmitInstruction = (context) => isPast(context, settings.forceAt) && !isInstructionSent
+const shouldSubmitRecommendation = (context) => isPast(context, settings.recommendAt) && !isRecommendationSent
+
+function startDelay(context) {
+  advice ??= { tokens: context.tokens, steps: 0 }
+}
+
+// A step counts once however many tools it calls; a step without a response doesn't count
+function countStep(result) {
+  if (advice && result.stopReason !== null) advice.steps++
+}
+
+function submitInstruction($, context) {
+  isInstructionSent = true
+  // The instruction says all the recommendation would, so it uses up the recommendation too
+  isRecommendationSent = true
+  startDelay(context)
+  void submitNote($, instructionText(context.percent))
+}
+
+function submitRecommendation($, context) {
+  isRecommendationSent = true
+  startDelay(context)
+  void submitNote($, recommendationText(context.percent, settings.forceAt))
+}
+
+// The step's answer when the mod ends the turn in its place: no text, no tool calls, no request made
+const endTurn = (e) => ({ turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null })
 
 async function saveSetting($, field, value) {
   const { settings: parsed, error } = parseSettings({ ...settings, [field]: value.trim() })
@@ -226,8 +247,8 @@ async function saveSetting($, field, value) {
   if (parsed) {
     // A changed scale reports the current fill again at the next chance
     if (parsed.offset !== settings.offset || parsed.interval !== settings.interval) reportedStep = -1
-    if (parsed.recommendAt !== settings.recommendAt) isRecommended = false
-    if (parsed.forceAt !== settings.forceAt) isForced = false
+    if (parsed.recommendAt !== settings.recommendAt) isRecommendationSent = false
+    if (parsed.forceAt !== settings.forceAt) isInstructionSent = false
     settings = parsed
     await $.store.set(SETTINGS_KEY, settings)
   }
@@ -251,6 +272,8 @@ function stop($, reason) {
   $.ui.notify('Chain stopped: ' + reason)
 }
 
+// A plugin's prompt runs once the session is idle, so it follows the turn the step ended.
+// Callers don't await it: the submit resolves only when that next turn starts.
 async function submitNote($, note) {
   try {
     const submitted = await $.prompt.submit({ text: note })
@@ -297,8 +320,8 @@ export function register(on) {
     settings = parsed ?? { ...DEFAULTS }
     if (error) $.ui.log('Stored settings are invalid, using the defaults: ' + error)
     reportedStep = -1
-    isRecommended = false
-    isForced = false
+    isRecommendationSent = false
+    isInstructionSent = false
     advice = null
     await loadTotal($)
     await $.tool.register({
@@ -337,19 +360,18 @@ export function register(on) {
   // Claude reads a note attached to a tool result as text of unclear origin and tends to pass over it,
   // so the note follows as a prompt of its own, which the transcript shows as the plugin's message.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined) return yield* next(e)
-    if (!pending) {
-      const note = thresholdNote(await readContext($))
-      if (note) {
-        // A plugin's prompt runs once the session is idle, so it follows the turn this step ends.
-        // Not awaited: the submit resolves only when that next turn starts.
-        void submitNote($, note)
-        return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
-      }
+    if (e.agentId !== undefined || pending) return yield* next(e)
+    const context = await readContext($)
+    rearmNotes(context)
+    if (shouldSubmitInstruction(context)) {
+      submitInstruction($, context)
+      return endTurn(e)
+    } else if (shouldSubmitRecommendation(context)) {
+      submitRecommendation($, context)
+      return endTurn(e)
     }
     const result = yield* next(e)
-    // A step counts once however many tools it calls; a step without a response doesn't count
-    if (advice && result.stopReason !== null) advice.steps++
+    countStep(result)
     return result
   })
 
@@ -440,7 +462,7 @@ export function register(on) {
     const delayTokens = context?.tokens !== undefined && advice?.tokens !== undefined ? context.tokens - advice.tokens : undefined
     request.measure = {
       mode: request.mode,
-      cause: isForced ? 'forced' : isRecommended ? 'recommended' : 'own',
+      cause: isInstructionSent ? 'forced' : isRecommendationSent ? 'recommended' : 'own',
       percent: context?.percent,
       tokens: context?.tokens,
       delay: advice ? { tokens: delayTokens, steps: advice.steps } : null,
