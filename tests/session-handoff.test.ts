@@ -165,16 +165,24 @@ const usage = (percent: number | undefined, tokens: number | undefined = (percen
 const read = { tool: 'Read', file_path: 'a.txt' } as any
 const readStub = (on: any) => on('tool.call', { tool: 'Read' }, () => ({ result: 'ok' }))
 // The model's response beneath the plugin: one tool call per step unless given otherwise
-const stepStub = (on: any, toolUses: object[] = [{ name: 'Read', input: {} }]) => on('turn.step', async function* ($: any, e: any) {
-  return { turnId: e.turnId, index: e.index, answer: '', toolUses, stopReason: 'tool_use', usage: null }
-})
+let isAborted = false
+const stepStub = (on: any, toolUses: object[] = [{ name: 'Read', input: {} }]) => {
+  on('turn.abort', () => {
+    isAborted = true
+    return { value: undefined }
+  })
+  on('turn.step', async function* ($: any, e: any) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses, stopReason: 'tool_use', usage: null }
+  })
+}
+// Runs one main-session step and says whether the mod aborted the turn during it
 async function step($: any, index = 1, extra: object = {}) {
+  isAborted = false
   const stream = $.turn.step({ turnId: 't', index, model: 'm', messageCount: 1, ...extra })
   let item = await stream.next()
   while (!item.done) item = await stream.next()
-  return item.value
+  return isAborted
 }
-const isEnded = (result: any) => result.stopReason === 'end_turn' && result.toolUses.length === 0
 
 test('tool results report the fill once per interval from the offset on', async ($, on) => {
   let percent: number | undefined
@@ -223,7 +231,7 @@ test('recommends a handoff once, and again after the fill dropped below the thre
   const hits: boolean[] = []
   for (const value of [15, 20, 25, 10, 22]) {
     percent = value
-    hits.push(isEnded(await step($)))
+    hits.push(await step($))
   }
   expect(hits).toEqual([false, true, false, false, true])
   await clock.settle()
@@ -235,8 +243,8 @@ test('the force threshold tells Claude once to hand off, in place of the recomme
   const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
   stepStub(on)
-  expect(isEnded(await step($))).toBe(true)
-  expect(isEnded(await step($))).toBe(false)
+  expect(await step($)).toBe(true)
+  expect(await step($)).toBe(false)
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual(['submit:The context window is 85% full. Do not continue the task in this session. Hand off now: call session-handoff.'])
@@ -246,7 +254,7 @@ test('a subagent step sends no note', async ($, on) => {
   const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
   stepStub(on)
-  expect(isEnded(await step($, 1, { agentId: 'a1' }))).toBe(false)
+  expect(await step($, 1, { agentId: 'a1' })).toBe(false)
   await clock.settle()
   expect(calls).toEqual([])
 })
@@ -264,9 +272,9 @@ test('a note keeps the chain going; a prompt from the user starts a new one', as
     await clock.settle()
   }
   await handoff()
-  // The recommendation's turn has no handoff and leaves the count at 1
-  expect(isEnded(await step($))).toBe(true)
-  await $.turn.complete(turn())
+  // The recommendation aborts its turn, which leaves the count at 1, unlike Esc
+  expect(await step($)).toBe(true)
+  await $.turn.complete(turn({ isAborted: true }))
   await clock.settle()
   await handoff()
   await handoff()
@@ -306,7 +314,7 @@ test('the first step after a prompt ends the turn for a due note too', async ($,
   const { clock, calls } = stubs(on)
   on('session.usage', () => usage(85))
   stepStub(on)
-  expect(isEnded(await step($, 0))).toBe(true)
+  expect(await step($, 0)).toBe(true)
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls.at(-1)).toContain('Hand off now')
@@ -346,10 +354,10 @@ test('below the token floor neither threshold applies', async ($, on) => {
   let tokens: number | undefined = 100000
   on('session.usage', () => usage(50, tokens))
   stepStub(on)
-  expect(isEnded(await step($))).toBe(false)
+  expect(await step($)).toBe(false)
   // Past the force threshold once the floor is reached: forced without a recommendation first
   tokens = 160000
-  expect(isEnded(await step($))).toBe(true)
+  expect(await step($)).toBe(true)
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls).toEqual(['submit:The context window is 50% full. Do not continue the task in this session. Hand off now: call session-handoff.'])
@@ -359,7 +367,7 @@ test('without a token count the percentages decide alone', async ($, on) => {
   const { clock, calls } = stubs(on)
   on('session.usage', () => ({ value: { startedAt: 0, context: { percent: 30, window: 200000 }, rateLimits: [] } }))
   stepStub(on)
-  expect(isEnded(await step($))).toBe(true)
+  expect(await step($)).toBe(true)
   await $.turn.complete(turn())
   await clock.settle()
   expect(calls[0]).toContain('Plan a session handoff')
@@ -369,7 +377,7 @@ test('a pending handoff holds back the instruction to hand off', async ($, on) =
   on('session.usage', () => usage(85))
   stepStub(on)
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
-  expect(isEnded(await step($))).toBe(false)
+  expect(await step($)).toBe(false)
 })
 
 test('a dropped follow-up prompt stops the chain', async ($, on) => {
@@ -422,7 +430,7 @@ test('a stored token floor of 0 still turns the floor off', async ($, on) => {
   stepStub(on)
   await $.session.start({ cwd: '.' } as any)
   expect(logs).toEqual([])
-  expect(isEnded(await step($))).toBe(true)
+  expect(await step($)).toBe(true)
 })
 
 test('invalid stored settings fall back to the defaults and say so', async ($, on) => {

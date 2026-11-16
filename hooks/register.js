@@ -32,7 +32,7 @@ let settings = { ...DEFAULTS }
 let paneError = null
 // The handoff Claude asked for in this turn
 let pending = null
-// Handoffs since the user's last prompt or Esc
+// Handoffs since the user's last prompt
 let handoffs = 0
 let reportedStep = -1
 // Whether the recommendation or the instruction went out since the fill last was below its threshold
@@ -158,8 +158,10 @@ function submitRecommendation($, context) {
   void submitNote($, recommendationText(context.percent, settings.forceAt))
 }
 
-// The step's answer when the mod ends the turn in its place: no text, no tool calls, no request made
-const endTurn = (e) => ({ turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null })
+// Ends the running turn with its tools; the note the mod submits next is what Claude continues from
+async function abortTurn($, turnId) {
+  await $.turn.abort({ turnId }).catch((error) => $.ui.log('Turn not aborted: ' + String(error?.message ?? error)))
+}
 
 // Handoff
 
@@ -239,19 +241,19 @@ export function register(on) {
     return next(e)
   })
 
-  // Checks the thresholds before each main-session step: a due note ends the turn in place of the step
-  // and is sent as a prompt. Claude reads a note attached to a tool result as text of unclear origin and
-  // tends to pass over it, while a prompt of its own shows in the transcript as the plugin's message.
+  // Checks the thresholds before each main-session step: a due note aborts the turn and follows as a
+  // prompt. Claude reads a note attached to a tool result as text of unclear origin and tends to pass
+  // over it, while a prompt of its own shows in the transcript as the plugin's message.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined || pending) return yield* next(e)
     const context = await readContext($)
     rearmNotes(context)
     if (shouldSubmitInstruction(context)) {
+      await abortTurn($, e.turnId)
       submitInstruction($, context)
-      return endTurn(e)
     } else if (shouldSubmitRecommendation(context)) {
+      await abortTurn($, e.turnId)
       submitRecommendation($, context)
-      return endTurn(e)
     }
     return yield* next(e)
   })
@@ -283,12 +285,9 @@ export function register(on) {
     if (e.agentId !== undefined) return result
     const request = pending
     pending = null
-    // An interrupted turn drops the request, so Esc reliably stops the chain
-    if (e.isAborted) {
-      handoffs = 0
-      return result
-    }
-    if (!request) return result
+    // An interrupted turn drops the request, so Esc reliably stops the chain. The count stays: after Esc
+    // only the user's next prompt goes on, which starts a new chain, and a note's abort continues this one.
+    if (e.isAborted || !request) return result
     if (++handoffs > settings.maxHandoffs && settings.maxHandoffs !== -1) {
       handoffs = 0
       stop($, 'Limit of ' + settings.maxHandoffs + ' handoffs reached | Prompt not started: ' + request.next)
