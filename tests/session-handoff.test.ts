@@ -321,6 +321,7 @@ test('the debug log gets each fill report, the transcript no line for a threshol
     logs.push((e.to ?? 'transcript') + ': ' + e.text)
     return { value: undefined }
   })
+  on('prompt.submit', ($: any, e: any) => ({ text: e.text }))
   startStubs(on)
   readStub(on)
   stepStub(on)

@@ -341,8 +341,9 @@ export function register(on) {
     if (!pending) {
       const note = thresholdNote(await readContext($))
       if (note) {
-        // A plugin's prompt runs once the session is idle, so it follows the turn this step ends
-        $.clock.after(0, () => submitNote($, note))
+        // A plugin's prompt runs once the session is idle, so it follows the turn this step ends.
+        // Not awaited: the submit resolves only when that next turn starts.
+        void submitNote($, note)
         return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
       }
     }
