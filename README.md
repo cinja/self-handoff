@@ -61,17 +61,6 @@ Run `/session-handoff-settings` to open a pane with these values. They are kept 
 | Minimum tokens | 160000 | Tokens the context must hold before either threshold applies; -1 turns it off |
 | Max handoffs | -1 | Handoffs since your last prompt before the chain stops; -1 means no limit |
 
-### Statistics
-
-Run `/session-handoff-stats` to open a pane with statistics, as totals over all sessions and for the current or last chain:
-
-- handoffs by mode, and chains stopped by Esc, by the handoff limit or by an error
-- the cause: Claude on its own, after the recommendation, or after the instruction to hand off
-- the context fill in percent and tokens at the handoff call: average, minimum and maximum
-- the delay after the first threshold note: tokens and model steps until the handoff, the step with the handoff call included; a step counts once however many tools it calls
-
-The totals are kept between sessions; the chain's stats last until Claude Code exits. Press the reset button twice to clear both.
-
 ## Safeguards
 
 - Pressing Esc during a turn drops a pending handoff and stops the chain.
@@ -126,7 +115,7 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings and statistics in its plugin store as two entries of fixed size, which handoffs update in place and never add to.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to.
 
 ## Development
 
