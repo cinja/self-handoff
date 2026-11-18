@@ -27,8 +27,11 @@ export const followUp = (next) => NEXT_HEADER + '\n\n' + next
 // ' Session cost so far: $1.23.' or '' when the host keeps no cost ledger; a clear starts it over
 const costText = (usd) => (typeof usd === 'number' ? ' Session cost so far: $' + usd.toFixed(2) + '.' : '')
 // Naming the force point lets Claude plan how much of the current step still fits
-const recommendationText = (percent, forceAt, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.') + ' Until then, continue the task where you left off.'
+const recommendationText = (percent, forceAt, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off without delay.')
 const instructionText = (percent, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Do not continue the task in this session. Hand off now: call session-handoff.'
+// Claude Code shows a note to Claude nowhere on screen; these lines stand for it in the transcript view
+const recommendationNotice = (percent) => 'Session handoff recommended at ' + percent + '% full.'
+const instructionNotice = (percent) => 'Session handoff urged at ' + percent + '% full.'
 
 let settings = { ...DEFAULTS }
 let paneError = null
@@ -36,6 +39,8 @@ let reportedStep = -1
 // Whether the recommendation or the instruction went out since the last clear, compact or resume
 let isRecommendationSent = false
 let isInstructionSent = false
+// Set by the handoff tool, so no note follows Claude into the session the handoff starts
+let isHandoffQueued = false
 
 // Settings
 
@@ -127,6 +132,7 @@ function isPast(context, threshold) {
 function resetNotes() {
   isRecommendationSent = false
   isInstructionSent = false
+  isHandoffQueued = false
 }
 
 // session.end hook: a clear or resume, typed or the mod's own, starts on a fresh context in the
@@ -147,39 +153,37 @@ const resetNotesOnCompact = async ($, e, next) => {
   return result
 }
 
-const shouldSubmitInstruction = (context) => isPast(context, settings.forceAt) && !isInstructionSent
-const shouldSubmitRecommendation = (context) => isPast(context, settings.recommendAt) && !isRecommendationSent
+const shouldSendInstruction = (context) => isPast(context, settings.forceAt) && !isInstructionSent
+const shouldSendRecommendation = (context) => isPast(context, settings.recommendAt) && !isRecommendationSent
 
-// A plugin's prompt runs once the session is idle, so it follows the turn the step ended.
-// Callers don't await it: the submit resolves only when that next turn starts.
+// Appends a row to the main conversation. Claude Code marks a user row as the plugin's note, not the
+// user's, and sends it with Claude's next request, or with the next prompt once the turn has ended;
+// a system row shows in the transcript view and never reaches Claude.
 /** @param {Engine} $ */
-async function submitNote($, note) {
+async function appendRow($, type, text) {
   try {
-    const submitted = await $.prompt.submit({ text: note })
-    if (submitted?.drop) $.ui.log('Note dropped: ' + submitted.drop)
+    const appended = await $.session.append({ message: { type, content: [{ type: 'text', text }] } })
+    if ('deny' in appended) $.ui.log('Note not sent: ' + appended.deny)
   } catch (error) {
     $.ui.log('Note not sent: ' + String(error?.message ?? error))
   }
 }
 
+// Claude picks the moment to hand off; from the recommendation to the instruction only the tone sharpens
 /** @param {Engine} $ */
-function submitInstruction($, context) {
+async function sendInstruction($, context) {
   isInstructionSent = true
   // The instruction says all the recommendation would, so it uses up the recommendation too
   isRecommendationSent = true
-  void submitNote($, instructionText(context.percent, context.usd))
+  await appendRow($, 'user', instructionText(context.percent, context.usd))
+  await appendRow($, 'system', instructionNotice(context.percent))
 }
 
 /** @param {Engine} $ */
-function submitRecommendation($, context) {
+async function sendRecommendation($, context) {
   isRecommendationSent = true
-  void submitNote($, recommendationText(context.percent, settings.forceAt, context.usd))
-}
-
-// Ends the running turn with its tools; the note the mod submits next is what Claude continues from
-/** @param {Engine} $ */
-async function abortTurn($, turnId) {
-  await $.turn.abort({ turnId }).catch((error) => $.ui.log('Turn not aborted: ' + String(error?.message ?? error)))
+  await appendRow($, 'user', recommendationText(context.percent, settings.forceAt, context.usd))
+  await appendRow($, 'system', recommendationNotice(context.percent))
 }
 
 // Handoff
@@ -198,6 +202,8 @@ export function parseRequest(e) {
 // notify alone is invisible without a terminal, so the reason also goes to the transcript
 /** @param {Engine} $ */
 function stop($, reason) {
+  // The handoff didn't happen, so the notes go on in this session
+  isHandoffQueued = false
   $.ui.log('Chain stopped: ' + reason)
   $.ui.notify('Chain stopped: ' + reason)
 }
@@ -234,6 +240,7 @@ export function register(on) {
     reportedStep = -1
     isRecommendationSent = false
     isInstructionSent = false
+    isHandoffQueued = false
     await $.tool.register({
       name: 'session-handoff',
       description: DESCRIPTION,
@@ -254,29 +261,25 @@ export function register(on) {
     return next(e)
   })
 
-  // Appends a due fill report to the result of each main-session tool call except the handoff tool.
-  // Hook context reaches the model only with a tool result or a prompt; a prompt can't move the fill,
-  // which is the last response's, so the reports ride on tool results alone.
+  // Sends a due fill report after each main-session tool call except the handoff tool; Claude reads it
+  // behind the tool result. A prompt can't move the fill, which is the last response's, so the reports
+  // follow tool calls alone.
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
-    if (e.agentId !== undefined || result.deny !== undefined || e.tool === TOOL) return result
+    if (e.agentId !== undefined || result.deny !== undefined || e.tool === TOOL || isHandoffQueued) return result
     const report = fillReport($, await readContext($))
-    return report ? { ...result, context: [...(result.context ?? []), report] } : result
+    if (report) await appendRow($, 'user', report)
+    return result
   })
 
-  // Checks the thresholds before each main-session step: a due note aborts the turn and follows as a
-  // prompt. Claude reads a note attached to a tool result as text of unclear origin and tends to pass
-  // over it, while a prompt of its own shows in the transcript as the plugin's message.
+  // Checks the thresholds before each main-session step. A note reaches Claude with its next request, or
+  // with the next prompt when this step ends the turn, so a long answer stays readable until the user
+  // moves on.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined) return yield* next(e)
+    if (e.agentId !== undefined || isHandoffQueued) return yield* next(e)
     const context = await readContext($)
-    if (shouldSubmitInstruction(context)) {
-      await abortTurn($, e.turnId)
-      submitInstruction($, context)
-    } else if (shouldSubmitRecommendation(context)) {
-      await abortTurn($, e.turnId)
-      submitRecommendation($, context)
-    }
+    if (shouldSendInstruction(context)) await sendInstruction($, context)
+    else if (shouldSendRecommendation(context)) await sendRecommendation($, context)
     return yield* next(e)
   })
 
@@ -288,6 +291,7 @@ export function register(on) {
     if (error) return { deny: error }
     // The engine refuses command.run from inside a tool.call hook, awaited or not, so the handoff
     // starts after this hook returns; the commands themselves wait for an idle session
+    isHandoffQueued = true
     $.clock.after(0, () => handoff($, request))
     return { result: 'Queued. End your turn now without further tool calls.' }
   })

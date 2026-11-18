@@ -40,13 +40,13 @@ Each handoff normally starts a new session, also within one large task. A new se
 
 ### Context reports
 
-The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note goes after a tool result, and only Claude sees it. A prompt gets none, because the fill is the last response's and a prompt can't change it. After a compact or clear the fill drops and the reports start over. Each report and each threshold note also names the session's cost so far, as `/cost` totals it; a clear starts the cost over.
+The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note follows a tool result, and only Claude sees it. A prompt gets none, because the fill is the last response's and a prompt can't change it. After a compact or clear the fill drops and the reports start over. Each report and each threshold note also names the session's cost so far, as `/cost` totals it; a clear starts the cost over.
 
-Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, Claude is told once to stop the task and hand off now. Each fires once and rearms after a clear, a compaction or a resume, whether typed, automatic or the mod's own. Before Claude's next step, the mod aborts the turn, as Esc would but without the interruption marker, and sends the note as a prompt of its own, because Claude tends to pass over a note attached to a tool result. The advice names the force threshold and tells Claude to continue the task until then.
+Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, Claude is told once to stop the task and hand off now. Each fires once and rearms after a clear, a compaction or a resume, whether typed, automatic or the mod's own. Claude picks the moment to hand off; from the advice to the instruction only the tone sharpens. The advice names the force threshold.
 
 Both thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
 
-A threshold note shows in the transcript as the plugin's message. The fill reports reach Claude alone; the mod logs no line for them.
+The mod sends every note with `$.session.append`. Claude Code marks it for Claude as the plugin's note, not yours, and Claude follows it as an instruction from the harness. A note reaches Claude with its next request; when the turn has already ended, it comes with your next prompt, so a long answer stays on screen until you move on. Claude Code shows none of these notes. For each threshold note the mod also appends a line such as `Session handoff recommended at 22% full.`, which shows in the transcript view (Ctrl+O) and never reaches Claude. The fill reports have no such line.
 
 ### Settings
 
@@ -97,7 +97,7 @@ The same task ran three times with the mod (`c66e128`) and three times without i
 
 Result quality showed no difference. Token use depended more on how Haiku split the work, 24 to 108 calls for the same task, than on the handoffs. At this size neither side used fewer input tokens, and the mod cost more, because each new session writes its context to the cache again and re-reads files. The saving above needs sessions that grow far beyond the handoff point; here the work never got past about 110k of context. One auto-compact run stopped once with a task left unticked and needed a prompt to continue; the runs with the mod went through on their own, since each clear restarts with a full task prompt.
 
-In these runs, Haiku handed off only when the force threshold told it to, never on the recommendation. Since then the threshold notes arrive as a prompt of their own; in a probe with the recommendation sent this way, Haiku finished its current step and handed off twice.
+In these runs, Haiku handed off only when the force threshold told it to, never on the recommendation. A later version sent the threshold notes as a prompt of its own; in a probe with the recommendation sent that way, Haiku finished its current step and handed off twice. The notes have since moved to `$.session.append`, which has not been measured this way.
 
 ## Limitations
 
@@ -105,18 +105,19 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 - **A vetoed compaction goes unnoticed.** If another mod's hook skips the compaction, the follow-up prompt still starts.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once until the next clear, compact or resume.
-- **A threshold note aborts the turn.** The abort comes before Claude's next step, the first one after your prompt included, and the note costs a new prompt, also in an interactive session; your prompt stays in the conversation, before the note.
+- **A note can wait for your next prompt.** A threshold note due at the last step of a turn reaches Claude only with your next prompt, and nothing stops the turn before that.
+- **The notes are hidden in the normal view.** What Claude reads shows nowhere on screen; for the threshold notes, a line in the transcript view (Ctrl+O) stands for it. Verified in the CLI; the VS Code extension is untested.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A compact that leaves the context past a threshold triggers its note again.** The notes rearm on the compaction, not on the fill, so Claude is told again at its next step.
 - **Each call hands off.** The mod doesn't guard against a second `session-handoff` call in one turn; each call runs its own clear or compact and follow-up prompt.
 - **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
 - **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule. The prefix line puts the loaded instructions ahead of such copies.
 - **Auto-compact may still count a cleared session.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
-- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The version before this one ran clear handoffs at the force threshold headless with Haiku; a prototype of the threshold notes as prompts ran clear handoffs after the recommendation. It has not yet run in an interactive session.
+- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The version before this one ran clear handoffs at the force threshold headless with Haiku; a prototype of the threshold notes as prompts ran clear handoffs after the recommendation. It has not yet run in an interactive session. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to.
 
 ## Development
 
