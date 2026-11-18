@@ -27,7 +27,7 @@ export const followUp = (next) => NEXT_HEADER + '\n\n' + next
 // ' Session cost so far: $1.23.' or '' when the host keeps no cost ledger; a clear starts it over
 const costText = (usd) => (typeof usd === 'number' ? ' Session cost so far: $' + usd.toFixed(2) + '.' : '')
 // Naming the force point lets Claude plan how much of the current step still fits
-const recommendationText = (percent, forceAt, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off without delay.')
+const recommendationText = (percent, forceAt, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.')
 const instructionText = (percent, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Do not continue the task in this session. Hand off now: call session-handoff.'
 // Claude Code shows a note to Claude nowhere on screen; these lines stand for it in the transcript view
 const recommendationNotice = (percent) => 'Session handoff recommended at ' + percent + '% full.'

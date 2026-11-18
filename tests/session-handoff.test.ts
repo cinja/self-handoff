@@ -141,7 +141,7 @@ async function step($: any, index = 1, extra: object = {}) {
   let item = await stream.next()
   while (!item.done) item = await stream.next()
 }
-const recommendation = (percent: number) => 'user:The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further. At 40% you will be told to hand off without delay.'
+const recommendation = (percent: number) => 'user:The context window is ' + percent + '% full. Plan a session handoff: finish the current step, then call session-handoff before the context fills further. At 40% you will be told to hand off at once.'
 const instruction = (percent: number) => 'user:The context window is ' + percent + '% full. Do not continue the task in this session. Hand off now: call session-handoff.'
 
 test('tool calls report the fill once per interval from the offset on', async ($, on) => {
