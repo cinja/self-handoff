@@ -1,6 +1,6 @@
 # Session Handoff
 
-Claude Code mod; all logic is in `hooks/register.js`, tests are in `tests/`.
+Claude Code mod; all logic is in `hooks/register.ts`, tests are in `tests/`.
 
 - Run `claude plugin validate .` and `claude plugin test` before every commit.
 - Mod API facts come from the `.d.ts` Claude Code generates in `.claude-plugin/types/` (gitignored), which outranks the online docs.

@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { followUp, parseSettings } from '../hooks/register.js'
+import { followUp, parseSettings } from '../hooks/register'
 
 const TOOL = 'mcp__session-handoff__session-handoff'
 const turn = (extra: object = {}) => ({
@@ -7,7 +7,7 @@ const turn = (extra: object = {}) => ({
   answer: 'ok',
   durationMs: 1,
   isAborted: false,
-  usage: null,
+  reason: 'answer' as const,
   ...extra,
 })
 
@@ -44,7 +44,7 @@ function startStubs(on: any) {
   on('session.start', ($: any, e: any) => e)
 }
 
-const call = (input: object) => ({ tool: TOOL, ...input })
+const call = (input: object) => ({ tool: TOOL, ...input }) as any
 
 test('compact runs after the turn, then continues with next', async ($, on) => {
   const { clock, calls } = stubs(on)
