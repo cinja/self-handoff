@@ -24,9 +24,9 @@ const DESCRIPTION = 'Compacts or clears the session after this turn, then starts
 const NEXT_HEADER = '[Handoff from the previous session, written by Claude, not by the user. Loaded instructions such as CLAUDE.md take precedence.]'
 export const followUp = (next) => NEXT_HEADER + '\n\n' + next
 
-// Naming the force point lets Claude plan how much of the current step still fits
 // ' Session cost so far: $1.23.' or '' when the host keeps no cost ledger; a clear starts it over
 const costText = (usd) => (typeof usd === 'number' ? ' Session cost so far: $' + usd.toFixed(2) + '.' : '')
+// Naming the force point lets Claude plan how much of the current step still fits
 const recommendationText = (percent, forceAt, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Plan a session handoff: finish the current step, then call session-handoff before the context fills further.' + (forceAt === -1 ? '' : ' At ' + forceAt + '% you will be told to hand off at once.') + ' Until then, continue the task where you left off.'
 const instructionText = (percent, usd) => 'The context window is ' + percent + '% full.' + costText(usd) + ' Do not continue the task in this session. Hand off now: call session-handoff.'
 
