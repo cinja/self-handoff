@@ -25,10 +25,6 @@ type Request = { mode: 'compact' | 'clear'; next: string; instructions?: string;
 
 const DESCRIPTION = 'Compacts or clears the session after this turn, then starts "next" as a new prompt. Prefer mode "clear": put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Pass on only instructions the user gave in this conversation; leave out your own working methods, such as how to run or read commands. Use mode "compact" only when that does not fit into "next", for example long user instructions that exist only in this conversation. Call it as the last action in a turn.'
 
-// The follow-up prompt arrives as a user turn; this line keeps it from passing for the user's own words
-const NEXT_HEADER = '[Handoff from the previous session, written by Claude, not by the user. Loaded instructions such as CLAUDE.md take precedence.]'
-export const followUp = (next: string) => NEXT_HEADER + '\n\n' + next
-
 // ' Session cost so far: $1.23.' or '' when the host keeps no cost ledger; a clear starts it over
 const costText = (usd: number | undefined) => (typeof usd === 'number' ? ' Session cost so far: $' + usd.toFixed(2) + '.' : '')
 // Naming the force point lets Claude plan how much of the current step still fits
@@ -77,6 +73,9 @@ async function loadSettings($: Engine) {
   const { settings: parsed, error } = parseSettings({ ...DEFAULTS, ...(migrated ?? {}) })
   settings = parsed ?? { ...DEFAULTS }
   if (error) $.ui.log('Stored settings are invalid, using the defaults: ' + error)
+  // Earlier versions kept more entries, such as contextReport and stats
+  const keys = await $.store.keys().catch(() => [] as string[])
+  for (const key of keys) if (key !== SETTINGS_KEY) await $.store.delete(key).catch(() => undefined)
 }
 
 async function saveSetting($: Engine, field: keyof Settings, value: string) {
@@ -218,7 +217,7 @@ async function handoff($: Engine, request: Request) {
       await $.command.run({ command: 'compact', args: request.instructions ?? '' })
     }
     // Framed as the plugin's message, so Claude doesn't read its own handoff as the user's words
-    const submitted = await $.prompt.submit({ text: followUp(request.next) })
+    const submitted = await $.prompt.submit({ text: request.next })
     if (submitted?.drop) stop($, 'Prompt dropped: ' + submitted.drop)
   } catch (error) {
     // After a clear this prompt exists nowhere else, so the user must be able to restart it

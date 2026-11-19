@@ -36,7 +36,7 @@ Give Claude a task list as usual:
 Work through the tasks in tasks.md one after the other.
 ```
 
-Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state including the findings that still matter, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. The mod sends the follow-up prompt as its own message, which Claude Code frames as coming from the plugin, and puts a line in front of it saying that Claude wrote it, not you, and that loaded instructions such as CLAUDE.md take precedence, so the new session does not take it for your own words. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, which the mod sets with `/rename`, so the sessions of a chain can be told apart in the session history.
+Each handoff normally starts a new session, also within one large task. A new session remembers nothing of the previous one, so Claude passes the current state including the findings that still matter, the next step and the instructions that still apply in the handoff's follow-up prompt, without the history. The mod sends the follow-up prompt unchanged as its own message, which Claude Code frames as coming from the plugin, so the new session does not take it for your own words. Clearing also clears your view, so results that matter should end up in files too. After each clear, a log line in the new session names the previous session's ID. Claude names each new session with a short title, which the mod sets with `/rename`, so the sessions of a chain can be told apart in the session history.
 
 ### Context reports
 
@@ -106,18 +106,18 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once until the next clear, compact or resume.
 - **A note can wait for your next prompt.** A threshold note due at the last step of a turn reaches Claude only with your next prompt, and nothing stops the turn before that.
-- **The notes are hidden in the normal view.** What Claude reads shows nowhere on screen; for the threshold notes, a line in the transcript view (Ctrl+O) stands for it. Verified in the CLI; the VS Code extension is untested.
+- **The notes are hidden in the normal view.** What Claude reads shows nowhere on screen; the notes stand in the session transcript, and the threshold notes also add a line to it.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A compact that leaves the context past a threshold triggers its note again.** The notes rearm on the compaction, not on the fill, so Claude is told again at its next step.
 - **Each call hands off.** The mod doesn't guard against a second `session-handoff` call in one turn; each call runs its own clear or compact and follow-up prompt.
 - **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
-- **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule. The prefix line puts the loaded instructions ahead of such copies.
+- **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule.
 - **Auto-compact may still count a cleared session.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
-- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The version before this one ran clear handoffs at the force threshold headless with Haiku; a prototype of the threshold notes as prompts ran clear handoffs after the recommendation. It has not yet run in an interactive session. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
+- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The version before this one ran interactively in VS Code with Opus, with fill reports, the recommendation, the instruction and a clear handoff at the force threshold; this version only drops the prefix line of the follow-up prompt and cleans up the store. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there.
 
 ## Development
 

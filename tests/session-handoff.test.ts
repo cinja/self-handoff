@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { followUp, parseSettings } from '../hooks/register'
+import { parseSettings } from '../hooks/register'
 
 const TOOL = 'mcp__session-handoff__session-handoff'
 const turn = (extra: object = {}) => ({
@@ -52,7 +52,7 @@ test('compact runs after the turn, then continues with next', async ($, on) => {
   expect(calls).toEqual([])
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['compact:Plan', 'submit:' + followUp('go on')])
+  expect(calls).toEqual(['compact:Plan', 'submit:go on'])
 })
 
 test('clear runs after the turn, renames the new session, then continues with next', async ($, on) => {
@@ -60,17 +60,15 @@ test('clear runs after the turn, renames the new session, then continues with ne
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:T', 'submit:' + followUp('new task')])
+  expect(calls).toEqual(['clear:', 'rename:T', 'submit:new task'])
 })
 
-test('the follow-up prompt says it was written by Claude, not by the user', async ($, on) => {
+test('the follow-up prompt is submitted unchanged', async ($, on) => {
   const { clock, calls } = stubs(on)
-  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'new task' }))
+  await $.tool.call(call({ mode: 'clear', title: 'T', next: 'line one\n\nline two' }))
   await $.turn.complete(turn())
   await clock.settle()
-  const submitted = calls.find((c) => c.startsWith('submit:')) ?? ''
-  expect(submitted).toStartWith('submit:[Handoff from the previous session, written by Claude, not by the user.')
-  expect(submitted).toEndWith('\n\nnew task')
+  expect(calls.find((c) => c.startsWith('submit:'))).toBe('submit:line one\n\nline two')
 })
 
 test('the title is trimmed before the rename', async ($, on) => {
@@ -78,7 +76,7 @@ test('the title is trimmed before the rename', async ($, on) => {
   await $.tool.call(call({ mode: 'clear', title: ' New task ', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:New task', 'submit:' + followUp('n')])
+  expect(calls).toEqual(['clear:', 'rename:New task', 'submit:n'])
 })
 
 test('a failed rename is logged and the chain goes on', async ($, on) => {
@@ -90,7 +88,7 @@ test('a failed rename is logged and the chain goes on', async ($, on) => {
   await $.tool.call(call({ mode: 'clear', title: 'T', next: 'n' }))
   await $.turn.complete(turn())
   await clock.settle()
-  expect(calls).toEqual(['clear:', 'submit:' + followUp('n')])
+  expect(calls).toEqual(['clear:', 'submit:n'])
   expect(logs.some((log) => log.includes('Rename failed'))).toBe(true)
   expect(notices).toEqual([])
 })
@@ -449,6 +447,19 @@ test('invalid stored settings fall back to the defaults and say so', async ($, o
   expect(logs[0]).toContain('using the defaults')
   await step($)
   expect(rows[0]).toContain('Hand off now')
+})
+
+test('entries of earlier versions are removed from the store at session start', async ($, on) => {
+  stubs(on)
+  const deleted: string[] = []
+  on('store.keys', () => ({ value: ['contextReport', 'settings', 'stats'] }))
+  on('store.delete', ($: any, e: any) => {
+    deleted.push(e.key)
+    return { value: undefined }
+  })
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
+  expect(deleted).toEqual(['contextReport', 'stats'])
 })
 
 test('the pane saves a valid value and shows why an invalid one is refused', async ($, on) => {
