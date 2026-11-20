@@ -1,17 +1,12 @@
 # Session Handoff
 
-A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) that lets Claude manage its own context. Claude can compact or clear its session and continue on its own, so a task list runs unattended with a separate, resumable session for each task.
+A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) that lets Claude manage its own context. Claude can clear its session and continue on its own, so a task list runs unattended with a separate, resumable session for each task.
 
 ## What it does
 
-The mod gives Claude a `session-handoff` tool. Claude calls it as the last action of a turn. Once the turn has ended, the mod carries out the request and starts the follow-up prompt.
+The mod gives Claude a `session-handoff` tool. Claude calls it as the last action of a turn, with a follow-up prompt and a title. Once the turn has ended, the mod clears the session, gives the new one the title and starts the follow-up prompt. The old session stays available through `claude --resume`.
 
-| Mode | Used for | Result |
-|---|---|---|
-| `clear` | The default: the follow-up prompt carries all the next session needs | New session with the title Claude gave it; the old one stays available through `claude --resume` |
-| `compact` | Only when that doesn't fit into the follow-up prompt, such as long instructions that exist only in the conversation | Same session with a summary, then the work continues |
-
-The mod adds no rules to the system prompt. The tool's description says when to use which mode and what goes into the follow-up prompt: the current state including the findings that still matter, the next step and the instructions that still apply, without history, without what every session loads anyway (CLAUDE.md files, memory, system prompt) and without Claude's own working methods. Context reports and thresholds (below) tell Claude when it's time.
+The mod adds no rules to the system prompt. The tool is deferred, so until the recommendation Claude sees only its name; the recommendation tells Claude to load it with ToolSearch. The tool's description says what goes into the follow-up prompt: the current state including the findings that still matter, the next step and the instructions that still apply, without history, without what every session loads anyway (CLAUDE.md files, memory, system prompt) and without Claude's own working methods. Context reports and thresholds (below) tell Claude when it's time.
 
 ## Install
 
@@ -40,13 +35,15 @@ Each handoff normally starts a new session, also within one large task. A new se
 
 ### Context reports
 
-The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note follows a tool result, and only Claude sees it. A prompt gets none, because the fill is the last response's and a prompt can't change it. After a compact or clear the fill drops and the reports start over. Each report and each threshold note also names the session's cost so far, as `/cost` totals it; a clear starts the cost over.
+The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note comes before a step, so once per batch of tool calls, and only Claude sees it. A step after a prompt finds the fill unchanged, because the fill is the last response's, and reports nothing new. After a clear or compaction the fill drops and the reports start over.
 
-Two thresholds go further. At the first, Claude is advised once to plan a handoff. At the second, Claude is told once to stop the task and hand off now. Each fires once and rearms after a clear, a compaction or a resume, whether typed, automatic or the mod's own. Claude picks the moment to hand off; from the advice to the instruction only the tone sharpens. The advice names the force threshold.
+Two thresholds go further. At the first, the report recommends a handoff at the next natural break, such as a finished task, even when no follow-up task is pending. It names the tokens a fresh session starts with, the interval and the force threshold. At the second, the report says the handoff is required now. Each fires once and rearms with every new session, as after a clear, a compaction, a resume or a fork, whether typed, automatic or the mod's own. Claude picks the moment to hand off; the mod sets no rule for it.
 
-Both thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
+The tokens a fresh session starts with are measured at the first response of each session a clear starts, and at the first response at all while no value is held; they are rounded up to thousands. Returning to the session a clear ended, as VS Code allows, keeps the value. The value is held in Claude Code's plugin state, so `/reload-plugins`, a compaction and a new process measure nothing and keep it. A resume, by `/resume` or `--resume`, keeps a held value; with none held, as before the first measurement or after a clear, it would measure a continued conversation, so the mod takes the start from the settings instead, 37000 tokens by default, about what Claude Code starts with unconfigured. Until the first value the recommendation names no start.
 
-The mod sends every note with `$.session.append`. Claude Code marks it for Claude as the plugin's note, not yours, and Claude follows it as an instruction from the harness. A note reaches Claude with its next request; when the turn has already ended, it comes with your next prompt, so a long answer stays on screen until you move on. Claude Code shows none of these notes. For each threshold note the mod also appends a line such as `Session handoff recommended at 22% full.`, which shows in the transcript view (Ctrl+O) and never reaches Claude. The fill reports have no such line.
+Reports and thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early nor filled with reports. The first step past it reports the fill. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
+
+The mod sends every note with `$.session.append`. Claude Code marks it for Claude as the plugin's note, not yours, and Claude follows it as an instruction from the harness. A note reaches Claude with its next request; when the turn has already ended, it comes with your next prompt, so a long answer stays on screen until you move on. Claude Code shows none of these notes. For each threshold note the mod also appends a line such as `Session handoff recommended at 22% full.`, which stands in the transcript and never reaches Claude. The fill reports have no such line.
 
 ### Settings
 
@@ -58,7 +55,8 @@ Run `/session-handoff-settings` to open a pane with these values. They are kept 
 | Interval | 5 points | Distance between two reports |
 | Recommend handoff at | 20 % | Fill at which Claude is advised once to plan a handoff; -1 turns it off |
 | Force handoff at | 40 % | Fill at which Claude is told once to hand off now; -1 turns it off |
-| Minimum tokens | 160000 | Tokens the context must hold before either threshold applies; -1 turns it off |
+| Minimum tokens | 160000 | Tokens the context must hold before reports and thresholds apply; -1 turns it off |
+| Fresh start after resume | 37000 tokens | Fresh start a resume assumes while none is held, until the next clear measures; -1 measures the resumed conversation instead |
 
 ## Safeguards
 
@@ -81,7 +79,7 @@ The estimate assumes the continuous session takes the same steps, without the 23
 
 Compared with clearing by hand at the same points, the mod saves no tokens; it saves stepping in. Runs that stay below the minimum tokens never hand off and save nothing. Long runs gain more, but the auto-compact point caps the continuous session, so the saving levels off at roughly 70 %.
 
-The handoff may also be better than an auto-compact summary. Auto-compact runs at a fixed fill, often in the middle of a step, and its summary looks back over the conversation without knowing what comes next. Claude hands off at the end of a turn it chooses, and the follow-up prompt looks ahead: the current state, the findings that still matter, the next step and the instructions that still apply. In compact mode, Claude also tells the summary what it must keep. In return, whatever the follow-up prompt leaves out is gone after a clear. In the chain above, both new sessions went on with edits after 13 and 10 calls of re-reading.
+The handoff may also be better than an auto-compact summary. Auto-compact runs at a fixed fill, often in the middle of a step, and its summary looks back over the conversation without knowing what comes next. Claude hands off at the end of a turn it chooses, and the follow-up prompt looks ahead: the current state, the findings that still matter, the next step and the instructions that still apply. In return, whatever the follow-up prompt leaves out is gone after a clear. In the chain above, both new sessions went on with edits after 13 and 10 calls of re-reading.
 
 ### Compared with auto-compact
 
@@ -101,23 +99,23 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 
 ## Limitations
 
-- **Guidance is advisory.** The mod adds no rules to the system prompt. Claude decides from the tool description, the context reports and the two threshold notes when to hand off and in which mode.
-- **A vetoed compaction goes unnoticed.** If another mod's hook skips the compaction, the follow-up prompt still starts.
+- **Guidance is advisory.** The mod adds no rules to the system prompt. Claude decides from the tool description, the context reports and the two threshold notes when to hand off.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once until the next clear, compact or resume.
 - **A note can wait for your next prompt.** A threshold note due at the last step of a turn reaches Claude only with your next prompt, and nothing stops the turn before that.
 - **The notes are hidden in the normal view.** What Claude reads shows nowhere on screen; the notes stand in the session transcript, and the threshold notes also add a line to it.
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A compact that leaves the context past a threshold triggers its note again.** The notes rearm on the compaction, not on the fill, so Claude is told again at its next step.
-- **Each call hands off.** The mod doesn't guard against a second `session-handoff` call in one turn; each call runs its own clear or compact and follow-up prompt.
+- **Each call hands off.** The mod doesn't guard against a second `session-handoff` call in one turn; each call runs its own clear and follow-up prompt.
 - **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
 - **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule.
+- **A held fresh start can be out of date.** A new process takes the held value, even if CLAUDE.md files, memory or plugins have changed since. A resume with none held takes the configured value, which fits only a setup close to the one it was set for. The next clear, and every handoff is one, measures again. With the setting off and no held value, a start with `--resume` measures its first response, which is not a fresh start.
 - **Auto-compact may still count a cleared session.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
-- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. The version before this one ran interactively in VS Code with Opus, with fill reports, the recommendation, the instruction and a clear handoff at the force threshold; this version only drops the prefix line of the follow-up prompt and cleans up the store. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
+- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. Version 0.4.0 ran interactively in VS Code with Opus, with fill reports, the recommendation, the instruction and a clear handoff at the force threshold. Version 0.6.0 ran in VS Code with Opus up to the instruction, with the deferred tool, fill reports once per step and the fresh start in the recommendation, measured at the first response after a clear. A clear measured the start again after a reload had left a wrong value, and a further `/reload-plugins` kept it. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/compact`, `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there. The tokens a fresh session starts with are kept in Claude Code's plugin state, which outlasts the process.
 
 ## Development
 
