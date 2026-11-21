@@ -254,7 +254,7 @@ test('the recommendation names the criterion, the fresh start, the interval and 
   await step($)
   percent = 20
   await step($)
-  expect(rows[0]).toBe('user:Context window: 40k of 200k tokens (20%). This session holds 2 times as many tokens as a fresh one, which starts at about 20k.' + LOAD + ' Session handoff recommended: call session-handoff at the known end of the task or the task item, otherwise unconditionally at once. The fill is reported every 5 points, and from 40% on the handoff is required at once.')
+  expect(rows[0]).toBe('user:Context window: 40k of 200k tokens (20%). This session holds 2 times as many tokens as a fresh one, which starts at about 20k.' + LOAD + ' Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every 5 points, and from 40% on the handoff is required at once.')
   percent = 40
   await step($)
   // The recommendation had Claude load the tool
