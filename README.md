@@ -39,7 +39,9 @@ The mod tells Claude how full the context window is: from an offset on, once per
 
 Two thresholds go further. At the first, the report recommends a handoff at the next natural break, such as a finished task, even when no follow-up task is pending. It names the tokens a fresh session starts with, the interval and the force threshold. At the second, the report says the handoff is required now. Each fires once and rearms with every new session, as after a clear, a compaction, a resume or a fork, whether typed, automatic or the mod's own. Claude picks the moment to hand off; the mod sets no rule for it.
 
-The tokens a fresh session starts with are measured at the first response of each session a clear starts, and at the first response at all while no value is held; they are rounded up to thousands. Returning to the session a clear ended, as VS Code allows, keeps the value. The value is held in Claude Code's plugin state, so `/reload-plugins`, a compaction and a new process measure nothing and keep it. A resume, by `/resume` or `--resume`, keeps a held value; with none held, as before the first measurement or after a clear, it would measure a continued conversation, so the mod takes the start from the settings instead, 37000 tokens by default, about what Claude Code starts with unconfigured. Until the first value the recommendation names no start.
+The tokens a fresh session starts with are estimated once, at the first session start, from Claude Code's context breakdown, and rounded up to ten thousands. The estimate comes out below what a first response reports, about 13.5k against 19k in one setup. The value is held in Claude Code's plugin state, so `/reload-plugins`, a clear, a compaction, a resume and a new process keep it.
+
+The plugin state also holds the settings and which notes went out, so `/reload-plugins` rearms nothing.
 
 Reports and thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early nor filled with reports. The first step past it reports the fill. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
 
@@ -56,7 +58,6 @@ Run `/session-handoff-settings` to open a pane with these values. They are kept 
 | Recommend handoff at | 20 % | Fill at which Claude is advised once to plan a handoff; -1 turns it off |
 | Force handoff at | 40 % | Fill at which Claude is told once to hand off now; -1 turns it off |
 | Minimum tokens | 160000 | Tokens the context must hold before reports and thresholds apply; -1 turns it off |
-| Fresh start after resume | 37000 tokens | Fresh start a resume assumes while none is held, until the next clear measures; -1 measures the resumed conversation instead |
 
 ## Safeguards
 
@@ -107,15 +108,15 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 - **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
 - **A compact that leaves the context past a threshold triggers its note again.** The notes rearm on the compaction, not on the fill, so Claude is told again at its next step.
 - **Each call hands off.** The mod doesn't guard against a second `session-handoff` call in one turn; each call runs its own clear and follow-up prompt.
-- **A failed rename goes on untitled.** If `/rename` fails, the mod logs it and starts the follow-up prompt anyway.
+- **A failed command stops the handoff without a report.** If `/clear`, `/rename` or the follow-up prompt fails, the mod starts nothing after it and reports nothing; after a clear, the follow-up prompt is lost.
 - **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule.
-- **A held fresh start can be out of date.** A new process takes the held value, even if CLAUDE.md files, memory or plugins have changed since. A resume with none held takes the configured value, which fits only a setup close to the one it was set for. The next clear, and every handoff is one, measures again. With the setting off and no held value, a start with `--resume` measures its first response, which is not a fresh start.
+- **The fresh start is an estimate, taken once.** It lies below the count of a first response, and later changes to CLAUDE.md files, memory or plugins don't reach it.
 - **Auto-compact may still count a cleared session.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
-- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. Version 0.4.0 ran interactively in VS Code with Opus, with fill reports, the recommendation, the instruction and a clear handoff at the force threshold. Version 0.6.0 ran in VS Code with Opus up to the instruction, with the deferred tool, fill reports once per step and the fresh start in the recommendation, measured at the first response after a clear. A clear measured the start again after a reload had left a wrong value, and a further `/reload-plugins` kept it. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
+- **Partly verified live.** Earlier versions ran clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku, with Haiku also compact handoffs and the force threshold. Version 0.4.0 ran interactively in VS Code with Opus, with fill reports, the recommendation, the instruction and a clear handoff at the force threshold. Version 0.6.0 ran in VS Code with Opus up to the instruction, with the deferred tool, fill reports once per step and the fresh start in the recommendation, measured at the first response after a clear. A clear measured the start again after a reload had left a wrong value, and a further `/reload-plugins` kept it. After that, the estimate at session start that replaced the measurement came out at about 13.5k and outlasted `/reload-plugins`. How Claude Code delivers and shows the appended notes was checked with a probe mod in Claude Code 2.1.327, headless and in the CLI.
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there. The tokens a fresh session starts with are kept in Claude Code's plugin state, which outlasts the process.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there. The tokens a fresh session starts with, the settings and which notes went out are kept in Claude Code's plugin state, which outlasts the process.
 
 ## Development
 

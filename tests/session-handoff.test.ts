@@ -2,6 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import { parseSettings } from '../hooks/register'
 
 const TOOL = 'mcp__session-handoff__session-handoff'
+// The mod starts the handoff this many milliseconds after the tool call
+const HANDOFF_DELAY = 0
 const turn = (extra: object = {}) => ({
   turnId: 't',
   answer: 'ok',
@@ -50,7 +52,7 @@ test('clear runs after the turn, renames the new session, then continues with ne
   const { clock, calls } = stubs(on)
   await $.tool.call(call({ title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   expect(calls).toEqual(['clear:', 'rename:T', 'submit:new task'])
 })
 
@@ -58,19 +60,20 @@ test('the follow-up prompt is submitted unchanged', async ($, on) => {
   const { clock, calls } = stubs(on)
   await $.tool.call(call({ title: 'T', next: 'line one\n\nline two' }))
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   expect(calls.find((c) => c.startsWith('submit:'))).toBe('submit:line one\n\nline two')
 })
 
-test('the title is trimmed before the rename', async ($, on) => {
+// The rename command trims the title itself
+test('the title reaches the rename unchanged', async ($, on) => {
   const { clock, calls } = stubs(on)
   await $.tool.call(call({ title: ' New task ', next: 'n' }))
   await $.turn.complete(turn())
-  await clock.settle()
-  expect(calls).toEqual(['clear:', 'rename:New task', 'submit:n'])
+  await clock.advance(HANDOFF_DELAY)
+  expect(calls).toEqual(['clear:', 'rename: New task ', 'submit:n'])
 })
 
-test('a failed rename is logged and the chain goes on', async ($, on) => {
+test('a failed rename stops the chain before the follow-up prompt', async ($, on) => {
   const { clock, calls, logs, notices } = stubs(on, {
     run: (command) => {
       if (command === 'rename') throw new Error('broken')
@@ -78,9 +81,9 @@ test('a failed rename is logged and the chain goes on', async ($, on) => {
   })
   await $.tool.call(call({ title: 'T', next: 'n' }))
   await $.turn.complete(turn())
-  await clock.settle()
-  expect(calls).toEqual(['clear:', 'submit:n'])
-  expect(logs.some((log) => log.includes('Rename failed'))).toBe(true)
+  await clock.advance(HANDOFF_DELAY)
+  expect(calls).toEqual(['clear:'])
+  expect(logs).toEqual([])
   expect(notices).toEqual([])
 })
 
@@ -92,18 +95,19 @@ test('invalid input is returned to Claude and records nothing', async ($, on) =>
     expect(typeof answer.deny).toBe('string')
   }
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   expect(calls).toEqual([])
 })
 
 test('a turn without a handoff does nothing', async ($, on) => {
   const { clock, calls } = stubs(on)
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   expect(calls).toEqual([])
 })
 
-const usage = (percent: number | undefined, tokens: number | undefined = (percent ?? 0) * 2000) => ({ value: { startedAt: 0, context: { percent, tokens, window: 200000 }, rateLimits: [] } })
+// The breakdown's total is what session.start estimates the fresh start from
+const usage = (percent: number | undefined, tokens: number | undefined = (percent ?? 0) * 2000, fresh = 12345) => ({ value: { startedAt: 0, context: { percent, tokens, window: 200000, breakdown: { totalTokens: fresh } as any }, rateLimits: [] } })
 const read = { tool: 'Read', file_path: 'a.txt' } as any
 const readStub = (on: any) => on('tool.call', { tool: 'Read' }, () => ({ result: 'ok' }))
 // Collects the rows the mod appends to the conversation, as 'user:<text>' or 'system:<text>'
@@ -121,12 +125,13 @@ const stepStub = (on: any, toolUses: object[] = [{ name: 'Read', input: {} }]) =
     return { turnId: e.turnId, index: e.index, answer: '', toolUses, stopReason: 'tool_use', usage: null }
   })
 }
-// Collects the fresh starts the mod holds in $.state
+// Collects the fresh starts that land in $.state, which the kit holds
 const stateStub = (on: any) => {
   const held: number[] = []
-  on('state.set', ($: any, e: any) => {
-    held.push(e.value)
-    return { value: { isSet: true, version: held.length } }
+  on('state.set', async ($: any, e: any, next: any) => {
+    const result = await next(e)
+    if (e.key === 'freshTokens' && result.value.isSet) held.push(e.value)
+    return result
   })
   return held
 }
@@ -227,7 +232,7 @@ test('a threshold note neither aborts the turn nor starts a prompt', async ($, o
   rowStub(on)
   await step($)
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   expect(isAborted).toBe(false)
   expect(calls).toEqual([])
 })
@@ -243,161 +248,52 @@ test('the recommendation names the criterion, the fresh start, the interval and 
   await step($)
   percent = 20
   await step($)
-  expect(rows[0]).toBe('user:Context window: 20% full. Session handoff recommended: hand off at the next natural break, such as a finished task, even when no follow-up task is pending; a fresh session starts at about 13k tokens. The fill is reported every 5 points, and from 40% on the handoff is required at once.' + LOAD)
+  expect(rows[0]).toBe('user:Context window: 20% full. Session handoff recommended: hand off at the next natural break, such as a finished task, even when no follow-up task is pending; a fresh session starts at about 20k tokens. The fill is reported every 5 points, and from 40% on the handoff is required at once.' + LOAD)
   percent = 40
   await step($)
   // The recommendation had Claude load the tool
   expect(rows[2]).toBe(instruction(40, true))
 })
 
-test('a start without a held value measures the first response, and a session a clear starts measures again', async ($, on) => {
-  on('session.end', ($: any, e: any) => ({ sessionId: e.sessionId }))
-  let context: any = { percent: 2, tokens: 4000, window: 200000 }
-  on('session.usage', () => ({ value: { startedAt: 0, context, rateLimits: [] } }))
-  on('store.get', () => ({ value: { minTokens: -1 } }))
-  startStubs(on)
+test('session.start estimates the fresh start once, and a reload, clear, compaction or resume keeps it', async ($, on) => {
   classicStub(on)
-  stepStub(on)
-  const held = stateStub(on)
-  const rows = rowStub(on)
-  await $.session.start({ cwd: '.' } as any)
-  await step($)
-  context = { percent: 4, tokens: 8000, window: 200000 }
-  await step($)
-  expect(held).toEqual([4000])
-  // Ending the session alone keeps the start, as the cleared session can be returned to
-  await $.session.end({ reason: 'clear', sessionId: 's' } as any)
-  await step($)
-  expect(held).toEqual([4000])
-  await $.classic.SessionStart({ source: 'clear' } as any)
-  // A fresh session has no token count until its first response
-  context = { window: 200000 }
-  await step($)
-  context = { percent: 3, tokens: 6000, window: 200000 }
-  await step($)
-  context = { percent: 25, tokens: 50000, window: 200000 }
-  await step($)
-  expect(held).toEqual([4000, 6000])
-  expect(rows[0]).toContain('starts at about 6k tokens')
-})
-
-test('a reload or a new process measures nothing and keeps the held start', async ($, on) => {
   let percent = 3
-  on('session.usage', () => usage(percent, percent === 3 ? 12345 : percent * 2000))
+  let fresh = 12345
+  on('session.usage', () => usage(percent, percent * 2000, fresh))
   on('store.get', () => ({ value: { minTokens: -1 } }))
-  on('state.get', () => ({ value: { value: 20000, version: 1 } }))
   startStubs(on)
   stepStub(on)
   const held = stateStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
+  // Rounded up to ten thousands
+  expect(held).toEqual([20000])
+  fresh = 30000
+  for (const source of ['clear', 'compact', 'resume'] as const) await $.classic.SessionStart({ source } as any)
+  // A reload runs session.start again on a fresh copy of the module
+  await $.session.start({ cwd: '.' } as any)
+  expect(held).toEqual([20000])
   percent = 20
   await step($)
-  expect(held).toEqual([])
   expect(rows[0]).toContain('starts at about 20k tokens')
 })
 
-test('neither a compaction nor a resume measures again', async ($, on) => {
-  classicStub(on)
-  let percent = 2
-  on('session.usage', () => usage(percent, percent * 1000))
+test('a reload keeps the sent notes and the reported step', async ($, on) => {
+  on('session.usage', () => usage(25))
   on('store.get', () => ({ value: { minTokens: -1 } }))
   startStubs(on)
   stepStub(on)
-  const held = stateStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
   await step($)
-  await $.classic.SessionStart({ source: 'compact' } as any)
-  percent = 7
+  expect(rows.length).toBe(2)
+  await $.session.start({ cwd: '.' } as any)
   await step($)
-  percent = 20
-  await step($)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  percent = 9
-  await step($)
-  percent = 21
-  await step($)
-  expect(held).toEqual([2000])
-  const recommendations = rows.filter((row) => /recommended: /.test(row))
-  expect(recommendations.length).toBe(2)
-  expect(recommendations.every((row) => row.includes('starts at about 2k tokens'))).toBe(true)
+  expect(rows.length).toBe(2)
 })
 
 // The host's own classic SessionStart beneath the plugin
 const classicStub = (on: any) => on('classic.SessionStart', () => ({}))
-
-test('a resume before the first measurement takes the fresh start from the settings', async ($, on) => {
-  on('session.usage', () => usage(20))
-  on('store.get', () => ({ value: { minTokens: -1 } }))
-  startStubs(on)
-  classicStub(on)
-  stepStub(on)
-  const held = stateStub(on)
-  const rows = rowStub(on)
-  await $.session.start({ cwd: '.' } as any)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  await step($)
-  expect(held).toEqual([37000])
-  expect(rows[0]).toContain('starts at about 37k tokens')
-})
-
-test('a resume keeps a held start, and after a clear takes the setting', async ($, on) => {
-  on('session.end', ($: any, e: any) => ({ sessionId: e.sessionId }))
-  on('session.usage', () => usage(3, 3000))
-  on('store.get', () => ({ value: { minTokens: -1 } }))
-  startStubs(on)
-  classicStub(on)
-  stepStub(on)
-  const held = stateStub(on)
-  // $.state still holds the old start after a clear, yet the clear has dropped it
-  on('state.get', () => ({ value: { value: held.at(-1), version: held.length } }))
-  await $.session.start({ cwd: '.' } as any)
-  await step($)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  expect(held).toEqual([3000])
-  await $.session.end({ reason: 'clear', sessionId: 's' } as any)
-  await $.classic.SessionStart({ source: 'clear' } as any)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  expect(held).toEqual([3000, 37000])
-})
-
-test('a startup, clear, compaction or fork takes nothing from the settings, nor does a subagent', async ($, on) => {
-  on('store.get', () => ({ value: { minTokens: -1 } }))
-  startStubs(on)
-  classicStub(on)
-  const held = stateStub(on)
-  await $.session.start({ cwd: '.' } as any)
-  for (const source of ['startup', 'clear', 'compact', 'fork'] as const) await $.classic.SessionStart({ source } as any)
-  await $.classic.SessionStart({ source: 'resume', agent_id: 'a1' } as any)
-  expect(held).toEqual([])
-})
-
-test('before session.start a resume reads the held start and the stored settings', async ($, on) => {
-  let stored: object = { resumeTokens: 25000 }
-  let state: number | undefined = 20000
-  on('store.get', () => ({ value: stored }))
-  on('state.get', () => ({ value: { value: state, version: state === undefined ? 0 : 1 } }))
-  startStubs(on)
-  classicStub(on)
-  const held = stateStub(on)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  expect(held).toEqual([])
-  state = undefined
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  expect(held).toEqual([25000])
-})
-
-test('with the setting off a resume holds nothing', async ($, on) => {
-  on('store.get', () => ({ value: { resumeTokens: -1 } }))
-  startStubs(on)
-  classicStub(on)
-  const held = stateStub(on)
-  await $.session.start({ cwd: '.' } as any)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  expect(held).toEqual([])
-})
 
 test('the handoff tool is deferred and takes only next and title', async ($, on) => {
   let spec: any
@@ -407,6 +303,7 @@ test('the handoff tool is deferred and takes only next and title', async ($, on)
   })
   on('command.register', ($: any, e: any) => ({ value: { command: e.name } }))
   on('session.start', ($: any, e: any) => e)
+  on('session.usage', () => usage(0))
   await $.session.start({ cwd: '.' } as any)
   expect(spec.isDeferred).toBe(true)
   expect(Object.keys(spec.inputSchema.properties)).toEqual(['next', 'title'])
@@ -479,7 +376,7 @@ test('a stopped chain lets the notes go on in the same session', async ($, on) =
   const rows = rowStub(on)
   await $.tool.call(call({ title: 'T', next: 'n' }))
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   await step($)
   expect(rows[0]).toBe(instruction(85))
 })
@@ -552,15 +449,17 @@ test('without a token count the percentages decide alone', async ($, on) => {
   expect(rows[0]).toContain('Session handoff recommended: ')
 })
 
-test('a dropped follow-up prompt stops the chain', async ($, on) => {
-  const { clock, notices } = stubs(on, { submit: () => ({ drop: 'blocked' }) })
+// Whoever drops the prompt reports it
+test('a dropped follow-up prompt is not reported by the mod', async ($, on) => {
+  const { clock, logs, notices } = stubs(on, { submit: () => ({ drop: 'blocked' }) })
   await $.tool.call(call({ title: 'T', next: 'go on' }))
   await $.turn.complete(turn())
-  await clock.settle()
-  expect(notices[0]).toContain('Prompt dropped: blocked')
+  await clock.advance(HANDOFF_DELAY)
+  expect(logs).toEqual([])
+  expect(notices).toEqual([])
 })
 
-test('a failed command stops the chain and names the prompt that did not start', async ($, on) => {
+test('a failed command stops the chain without a report', async ($, on) => {
   const { clock, calls, logs, notices } = stubs(on, {
     run: () => {
       throw new Error('broken')
@@ -568,17 +467,17 @@ test('a failed command stops the chain and names the prompt that did not start',
   })
   await $.tool.call(call({ title: 'T', next: 'new task' }))
   await $.turn.complete(turn())
-  await clock.settle()
+  await clock.advance(HANDOFF_DELAY)
   expect(calls).toEqual([])
-  expect(notices[0]).toContain('Prompt not started: new task')
-  expect(logs[0]).toBe(notices[0])
+  expect(logs).toEqual([])
+  expect(notices).toEqual([])
 })
 
-const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, resumeTokens: 37000 }
+const valid = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000 }
 
 test('settings parse from the strings a field holds', () => {
-  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '-1', resumeTokens: '-1' }
-  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: -1, resumeTokens: -1 })
+  const fields = { offset: '0', interval: '10', recommendAt: '-1', forceAt: '50', minTokens: '-1' }
+  expect(parseSettings(fields).settings).toEqual({ offset: 0, interval: 10, recommendAt: -1, forceAt: 50, minTokens: -1 })
 })
 
 test('settings out of range, empty or not whole numbers are refused', () => {
@@ -586,7 +485,6 @@ test('settings out of range, empty or not whole numbers are refused', () => {
     { offset: '' }, { offset: 101 }, { interval: 0 }, { interval: '2.5' },
     { recommendAt: 0 }, { forceAt: 101 }, { forceAt: 20 }, { recommendAt: 40 },
     { minTokens: 0 }, { minTokens: -2 }, { minTokens: ' ' },
-    { resumeTokens: 0 }, { resumeTokens: -2 }, { resumeTokens: '' }, { resumeTokens: '1.5' },
   ]
   for (const change of bad) {
     const parsed = parseSettings({ ...valid, ...change })

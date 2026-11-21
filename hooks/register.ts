@@ -12,15 +12,25 @@ const TOOL = 'mcp__session-handoff__session-handoff'
 // Claude is told once to hand off now. -1 turns either off.
 // All notes, the reports among them, wait for the fill to reach `minTokens`, so a small window
 // isn't handed off early nor filled with reports; -1 turns that off.
-// A resume with no fresh start held would measure a continued conversation, so the mod takes
-// `resumeTokens` instead, about what Claude Code starts with unconfigured; -1 measures anyway.
 const SETTINGS_KEY = 'settings'
-const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000, resumeTokens: 37000 }
+const DEFAULTS = { offset: 20, interval: 5, recommendAt: 20, forceAt: 40, minTokens: 160000 }
 const SETTINGS_PANE = 'session-handoff-settings'
 const SETTINGS_COMMAND = 'session-handoff-settings'
 
 type Settings = typeof DEFAULTS
-type Request = { next: string; title: string }
+// The arguments of a tool call, as the model sent them
+type Args = { readonly [x: string]: unknown }
+
+// Everything the mod keeps lives in $.state, held by the host for the session: a reload loads a
+// fresh copy of the module but keeps the values, and a clear keeps them too, so each start resets
+// what a new session must not inherit
+const SETTINGS = { plugin: 'session-handoff', key: 'settings' } as const
+const FRESH_TOKENS = { plugin: 'session-handoff', key: 'freshTokens' } as const
+const REPORTED_STEP = { plugin: 'session-handoff', key: 'reportedStep' } as const
+const IS_RECOMMENDATION_SENT = { plugin: 'session-handoff', key: 'isRecommendationSent' } as const
+const IS_INSTRUCTION_SENT = { plugin: 'session-handoff', key: 'isInstructionSent' } as const
+const IS_HANDOFF_QUEUED = { plugin: 'session-handoff', key: 'isHandoffQueued' } as const
+const PANE_ERROR = { plugin: 'session-handoff', key: 'paneError' } as const
 
 const DESCRIPTION = 'Clears the session after this turn, then starts "next" as the new session\'s first prompt. Put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Pass on only instructions the user gave in this conversation; leave out your own working methods, such as how to run or read commands. Call it as the last action in a turn.'
 
@@ -28,7 +38,7 @@ const fillText = (percent: number | undefined) => 'Context window: ' + percent +
 // The tool is deferred, so Claude knows only its name until ToolSearch loads it
 const loadText = ' Load ' + TOOL + ' with ToolSearch now.'
 // Claude picks the moment; the note names what a handoff gains and when it stops being a choice
-function recommendationText(percent: number | undefined) {
+function recommendationText(percent: number | undefined, settings: Settings, freshTokens: number | undefined) {
   const fresh = freshTokens === undefined ? '' : '; a fresh session starts at about ' + Math.ceil(freshTokens / 1000) + 'k tokens'
   const force = settings.forceAt === -1 ? '' : ', and from ' + settings.forceAt + '% on the handoff is required at once'
   return fillText(percent) + ' Session handoff recommended: hand off at the next natural break, such as a finished task, even when no follow-up task is pending' + fresh + '. The fill is reported every ' + settings.interval + ' points' + force + '.' + loadText
@@ -39,23 +49,6 @@ const recommendationNotice = (percent: number | undefined) => 'Session handoff r
 const instructionNotice = (percent: number | undefined) => 'Session handoff urged at ' + percent + '% full.'
 
 const errorText = (error: unknown) => String((error as Error | undefined)?.message ?? error)
-
-let settings: Settings = { ...DEFAULTS }
-let isSettingsLoaded = false
-let paneError: string | null = null
-let reportedStep = -1
-// Whether the recommendation or the instruction went out since the last clear, compact or resume
-let isRecommendationSent = false
-let isInstructionSent = false
-// Set by the handoff tool, so no note follows Claude into the session the handoff starts
-let isHandoffQueued = false
-// The fill of a conversation's first response: held across reloads and processes in $.state,
-// dropped when a session starts by a clear and measured again at the next response, set from the
-// settings by a resume while none is held
-let freshTokens: number | undefined
-// Whether session.start has loaded freshTokens; a clear drops it, but not from $.state
-let isStarted = false
-const FRESH_TOKENS = { plugin: 'session-handoff', key: 'freshTokens' } as const
 
 // Settings
 
@@ -68,7 +61,6 @@ export function parseSettings(e: Record<string, unknown>): { settings: Settings;
   const recommendAt = toNumber(e.recommendAt)
   const forceAt = toNumber(e.forceAt)
   const minTokens = toNumber(e.minTokens)
-  const resumeTokens = toNumber(e.resumeTokens)
   const isThreshold = (value: number) => Number.isInteger(value) && (value === -1 || (value >= 1 && value <= 100))
   if (!Number.isInteger(offset) || offset < 0 || offset > 100) return { error: 'Offset must be a whole number from 0 to 100.' }
   if (!Number.isInteger(interval) || interval < 1 || interval > 100) return { error: 'Interval must be a whole number from 1 to 100.' }
@@ -76,17 +68,19 @@ export function parseSettings(e: Record<string, unknown>): { settings: Settings;
   if (!isThreshold(forceAt)) return { error: 'Force at must be a whole number from 1 to 100, or -1 for off.' }
   if (recommendAt !== -1 && forceAt !== -1 && forceAt <= recommendAt) return { error: 'Force at must be above recommend at.' }
   if (!Number.isInteger(minTokens) || (minTokens !== -1 && minTokens < 1)) return { error: 'Minimum tokens must be a whole number of at least 1, or -1 for off.' }
-  if (!Number.isInteger(resumeTokens) || (resumeTokens !== -1 && resumeTokens < 1)) return { error: 'Tokens after resume must be a whole number of at least 1, or -1 for off.' }
-  return { settings: { offset, interval, recommendAt, forceAt, minTokens, resumeTokens } }
+  return { settings: { offset, interval, recommendAt, forceAt, minTokens } }
 }
 
+// Until session.start has loaded them, the defaults apply
+const getSettings = async ($: Engine): Promise<Settings> => (await $.state.get(SETTINGS)).value ?? { ...DEFAULTS }
+
+// The store is the settings' lasting home; $.state holds them for the hooks
 async function loadSettings($: Engine) {
-  isSettingsLoaded = true
   const stored = (await $.store.get(SETTINGS_KEY).catch(() => undefined)) as Record<string, unknown> | undefined
   // Before -1, 0 turned the token floor off
   const migrated = stored?.minTokens === 0 ? { ...stored, minTokens: -1 } : stored
   const { settings: parsed, error } = parseSettings({ ...DEFAULTS, ...(migrated ?? {}) })
-  settings = parsed ?? { ...DEFAULTS }
+  await $.state.set(SETTINGS, parsed ?? { ...DEFAULTS })
   if (error) $.ui.log('Stored settings are invalid, using the defaults: ' + error)
   // Earlier versions kept more entries, such as contextReport and stats
   const keys = await $.store.keys().catch(() => [] as string[])
@@ -94,17 +88,16 @@ async function loadSettings($: Engine) {
 }
 
 async function saveSetting($: Engine, field: keyof Settings, value: string) {
+  const settings = await getSettings($)
   const { settings: parsed, error } = parseSettings({ ...settings, [field]: value.trim() })
-  paneError = error ?? null
-  if (parsed) {
-    // A changed scale reports the current fill again at the next chance
-    if (parsed.offset !== settings.offset || parsed.interval !== settings.interval) reportedStep = -1
-    if (parsed.recommendAt !== settings.recommendAt) isRecommendationSent = false
-    if (parsed.forceAt !== settings.forceAt) isInstructionSent = false
-    settings = parsed
-    await $.store.set(SETTINGS_KEY, settings)
-  }
-  $.ui.invalidate('ui.render')
+  await $.state.set(PANE_ERROR, error ?? null)
+  if (!parsed) return
+  // A changed scale reports the current fill again at the next chance
+  if (parsed.offset !== settings.offset || parsed.interval !== settings.interval) await $.state.set(REPORTED_STEP, -1)
+  if (parsed.recommendAt !== settings.recommendAt) await $.state.set(IS_RECOMMENDATION_SENT, false)
+  if (parsed.forceAt !== settings.forceAt) await $.state.set(IS_INSTRUCTION_SENT, false)
+  await $.state.set(SETTINGS, parsed)
+  await $.store.set(SETTINGS_KEY, parsed)
 }
 
 // Context fill
@@ -125,41 +118,30 @@ export function reportStep(percent: number | undefined, { offset, interval }: Pi
 
 // Every note waits for the token floor, so a small window doesn't spend its room on reports; a host
 // that reports no token count can't be held to it, so the percentages decide
-const isFloorReached = (context: Context) => settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
+const isFloorReached = (context: Context, settings: Settings) => settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
 
 // Whether the fill is due once per interval from the offset on; a threshold note reports it too.
 // Below the floor nothing counts as reported, so the first step past it reports the fill.
-function isReportDue(context: Context | undefined) {
-  if (!context || !isFloorReached(context)) return false
+async function isReportDue($: Engine, context: Context | undefined, settings: Settings) {
+  if (!context || !isFloorReached(context, settings)) return false
   const step = reportStep(context.percent, settings)
-  const isDue = step > reportedStep
-  reportedStep = step
+  const isDue = step > ((await $.state.get(REPORTED_STEP)).value ?? -1)
+  await $.state.set(REPORTED_STEP, step)
   return isDue
-}
-
-// A fresh session has no token count until its first response; that count is what a handoff starts from
-async function measureFresh($: Engine, context: Context | undefined) {
-  if (freshTokens !== undefined || context?.tokens === undefined) return
-  await holdFresh($, context.tokens)
-}
-
-async function holdFresh($: Engine, tokens: number) {
-  freshTokens = tokens
-  await $.state.set(FRESH_TOKENS, freshTokens).catch(() => undefined)
 }
 
 // Threshold notes
 
 // Whether the fill is at or past a threshold; -1 is off
-function isPast(context: Context | undefined, threshold: number): context is Context {
+function isPast(context: Context | undefined, threshold: number, settings: Settings): context is Context {
   if (!context || threshold === -1 || typeof context.percent !== 'number') return false
-  return isFloorReached(context) && context.percent >= threshold
+  return isFloorReached(context, settings) && context.percent >= threshold
 }
 
-function resetNotes() {
-  isRecommendationSent = false
-  isInstructionSent = false
-  isHandoffQueued = false
+async function resetNotes($: Engine) {
+  await $.state.set(IS_RECOMMENDATION_SENT, false)
+  await $.state.set(IS_INSTRUCTION_SENT, false)
+  await setHandoffQueued($, false)
 }
 
 // classic.SessionStart hook: every main session start, typed, automatic or the mod's own, runs on a
@@ -167,26 +149,11 @@ function resetNotes() {
 // in VS Code, so the reset waits for the new session rather than following session.end. A
 // compaction starts one only once it is installed, so a precompute or a vetoed one starts none.
 // A subagent's start leaves the main context as it is.
-// A session a clear starts is fresh, so its first response is measured.
-// A resume continues a conversation, so its first response is no fresh start. With none held, as
-// at a process start before any measurement or after a clear, the setting stands in; a held start
-// stays, and a fork keeps it too, as its setup is the same.
-// Before session.start the held start is only in $.state and the settings aren't loaded; held in
-// $.state, the value is the same whichever of the two runs first.
 const resetOnStart: Hook<'classic.SessionStart'> = async ($, e, next) => {
   if (e.agent_id !== undefined) return next(e)
-  resetNotes()
-  if (e.source === 'clear') freshTokens = undefined
-  if (e.source === 'resume') {
-    const held = isStarted ? freshTokens : (await $.state.get(FRESH_TOKENS).catch(() => undefined))?.value
-    if (!isSettingsLoaded) await loadSettings($)
-    if (held === undefined && settings.resumeTokens !== -1) await holdFresh($, settings.resumeTokens)
-  }
+  await resetNotes($)
   return next(e)
 }
-
-const shouldSendInstruction = (context: Context | undefined): context is Context => isPast(context, settings.forceAt) && !isInstructionSent
-const shouldSendRecommendation = (context: Context | undefined): context is Context => isPast(context, settings.recommendAt) && !isRecommendationSent
 
 // Appends a row to the main conversation. Claude Code marks a user row as the plugin's note, not the
 // user's, and sends it with Claude's next request, or with the next prompt once the turn has ended;
@@ -200,130 +167,164 @@ async function appendRow($: Engine, type: 'user' | 'system', text: string) {
   }
 }
 
-async function sendInstruction($: Engine, context: Context) {
-  isInstructionSent = true
-  // After a recommendation Claude has loaded the tool. The instruction also stands for the recommendation.
-  const isToolKnown = isRecommendationSent
-  isRecommendationSent = true
-  await appendRow($, 'user', instructionText(context.percent, isToolKnown))
-  await appendRow($, 'system', instructionNotice(context.percent))
+// Sends the note that is due: the instruction, the recommendation, or the fill report.
+// Every $.state.get of one dispatch reads one moment, so each value is read once, before any write.
+async function sendDueNote($: Engine, context: Context | undefined) {
+  const settings = await getSettings($)
+  const isRecommendationSent = (await $.state.get(IS_RECOMMENDATION_SENT)).value ?? false
+  const isInstructionSent = (await $.state.get(IS_INSTRUCTION_SENT)).value ?? false
+  const isDue = await isReportDue($, context, settings)
+  if (isPast(context, settings.forceAt, settings) && !isInstructionSent) {
+    // The instruction also stands for the recommendation
+    await $.state.set(IS_INSTRUCTION_SENT, true)
+    await $.state.set(IS_RECOMMENDATION_SENT, true)
+    // After a recommendation Claude has loaded the tool
+    await appendRow($, 'user', instructionText(context.percent, isRecommendationSent))
+    await appendRow($, 'system', instructionNotice(context.percent))
+  } else if (isPast(context, settings.recommendAt, settings) && !isRecommendationSent) {
+    await $.state.set(IS_RECOMMENDATION_SENT, true)
+    const freshTokens = await getFreshTokens($)
+    await appendRow($, 'user', recommendationText(context.percent, settings, freshTokens))
+    await appendRow($, 'system', recommendationNotice(context.percent))
+  } else if (isDue) await appendRow($, 'user', fillText(context?.percent))
 }
 
-async function sendRecommendation($: Engine, context: Context) {
-  isRecommendationSent = true
-  await appendRow($, 'user', recommendationText(context.percent))
-  await appendRow($, 'system', recommendationNotice(context.percent))
+class ValidationError extends Error {}
+
+function validateStringArg(name: string, args: Args) {
+  const value = args[name]
+  if (value === undefined) throw new ValidationError(`${name} is required.`)
+  if (typeof value !== 'string') throw new ValidationError(`${name} must be a string.`)
+  if (!value.trim()) throw new ValidationError(`${name} must not be blank.`)
 }
 
-// Handoff
-
-// Validation lives here so Claude gets the reason as a tool result and can correct the call
-export function parseRequest(e: Record<string, unknown>): { request: Request; error?: undefined } | { request?: undefined; error: string } {
-  const { next, title } = e
-  if (typeof next !== 'string' || !next.trim()) return { error: 'next must not be empty.' }
-  if (typeof title !== 'string' || !title.trim()) return { error: 'title must name the new session.' }
-  return { request: { next, title: title.trim() } }
+function validateHandoff(args: Args): asserts args is { next: string; title: string } {
+  validateStringArg('next', args)
+  validateStringArg('title', args)
 }
 
-// notify alone is invisible without a terminal, so the reason also goes to the transcript
-function stop($: Engine, reason: string) {
-  // The handoff didn't happen, so the notes go on in this session
-  isHandoffQueued = false
-  $.ui.log('Chain stopped: ' + reason)
-  $.ui.notify('Chain stopped: ' + reason)
+async function queueHandoff($: Engine, next: string, title: string) {
+  await setHandoffQueued($, true)
+  // The engine refuses command.run from inside a tool.call hook, awaited or not, so the handoff
+  // starts after this hook returns; the commands themselves wait for an idle session
+  $.clock.after(0, () =>
+    $.command.run({ command: 'clear' })
+      .finally(() => setHandoffQueued($, false))
+      .then(() => $.command.run({ command: 'rename', args: title }))
+      .then(() => $.prompt.submit({ text: next }))
+  )
 }
 
-async function handoff($: Engine, request: Request) {
-  try {
-    await $.command.run({ command: 'clear' })
-    // A session started without a typed prompt gets no title of its own and would be hard to find.
-    // A missing title costs only findability, so the chain goes on without it.
-    await $.command.run({ command: 'rename', args: request.title }).catch((error) => {
-      $.ui.log('Rename failed: ' + errorText(error))
-    })
-    // Framed as the plugin's message, so Claude doesn't read its own handoff as the user's words
-    const submitted = await $.prompt.submit({ text: request.next })
-    if (submitted?.drop) stop($, 'Prompt dropped: ' + submitted.drop)
-  } catch (error) {
-    // After a clear this prompt exists nowhere else, so the user must be able to restart it
-    stop($, errorText(error) + ' | Prompt not started: ' + request.next)
-  }
+function isSubAgent(e: { readonly agentId?: string | undefined; }) {
+  return e.agentId !== undefined
+}
+
+async function getFreshTokens($: Engine) {
+  return $.state.get(FRESH_TOKENS)
+    .then(({ value }) => value)
+}
+
+async function estimateSessionTokens($: Engine) {
+  return $.session.usage({ breakdown: 'summary' })
+    .then(({ context }) => context.breakdown?.totalTokens ?? 0)
+}
+
+function roundUpToTenThousand(tokens: number): number {
+  return Math.ceil(tokens / 10_000) * 10_000
+}
+
+async function setFreshTokens($: Engine, totalTokens: number) {
+  return $.state.set(FRESH_TOKENS, totalTokens, { ifVersion: 0 })
+}
+
+async function isHandoffQueued($: Engine) {
+  return $.state.get(IS_HANDOFF_QUEUED)
+    .then(({ value }) => value ?? false)
+}
+
+async function setHandoffQueued($: Engine, isQueued: boolean) {
+  return $.state.set(IS_HANDOFF_QUEUED, isQueued)
+}
+
+async function registerSessionHandoffTool($: Engine) {
+  return $.tool.register({
+    name: 'session-handoff',
+    description: DESCRIPTION,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state including the findings that still matter, what to do next and the instructions that still apply, no history, nothing that CLAUDE.md files, memory or the system prompt already provide, and none of your own working methods' },
+        title: { type: 'string', description: 'A short title for the new session, a few words in the language the user writes in, naming its task' },
+      },
+      required: ['next', 'title'],
+    },
+    isDeferred: true,
+  })
+}
+
+async function registerSettingsCommand($: Engine) {
+  return $.command.register({
+    name: SETTINGS_COMMAND,
+    description: 'Set context reports and handoff thresholds',
+    immediate: true,
+  })
 }
 
 // Event handlers, in the order a turn meets them
-
 export const register: Register = (on) => {
-  // Loads the settings and the held fresh start, and registers the tool and the settings command.
-  // Each load is a fresh copy of the module, so the notes start reset.
+  // Loads the settings, estimates the fresh start once (a held value stays), and registers the
+  // tool and the settings command
   on('session.start', async ($, e, next) => {
     await loadSettings($)
-    // A reload or a new process keeps the held start; only a clear measures again
-    const held = await $.state.get(FRESH_TOKENS).catch(() => undefined)
-    freshTokens = held?.value
-    isStarted = true
-    await $.tool.register({
-      name: 'session-handoff',
-      description: DESCRIPTION,
-      inputSchema: {
-        type: 'object',
-        properties: {
-          next: { type: 'string', description: 'Prompt that starts automatically afterwards: the current state including the findings that still matter, what to do next and the instructions that still apply, no history, nothing that CLAUDE.md files, memory or the system prompt already provide, and none of your own working methods' },
-          title: { type: 'string', description: 'A short title for the new session, a few words in the language the user writes in, naming its task' },
-        },
-        required: ['next', 'title'],
-      },
-      isDeferred: true,
-    })
-    // The settings pane is optional; a failure here must not cost the tool
-    await $.command.register({ name: SETTINGS_COMMAND, description: 'Set context reports and handoff thresholds', immediate: true }).catch(() => undefined)
+    await estimateSessionTokens($)
+      .then(roundUpToTenThousand)
+      .then((totalTokens) => setFreshTokens($, totalTokens))
+    await registerSessionHandoffTool($)
+    await registerSettingsCommand($)
     return next(e)
   })
 
-  // Before each main-session step, so once per batch of tool calls, sends the note that is due: the
-  // instruction, the recommendation, or the fill report. The fill is the last response's, so a step
-  // after a prompt finds it unchanged and reports nothing new.
+  // Before each main-session step, so once per batch of tool calls, sends the note that is due.
+  // The fill is the last response's, so a step after a prompt finds it unchanged and reports nothing new.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined || isHandoffQueued) return yield* next(e)
-    const context = await readContext($)
-    await measureFresh($, context)
-    const isDue = isReportDue(context)
-    const percent = context?.percent
-    if (shouldSendInstruction(context)) await sendInstruction($, context)
-    else if (shouldSendRecommendation(context)) await sendRecommendation($, context)
-    else if (isDue) await appendRow($, 'user', fillText(percent))
+    if (isSubAgent(e) || await isHandoffQueued($)) return yield* next(e)
+    await sendDueNote($, await readContext($))
     return yield* next(e)
   })
 
   // Handles the session-handoff tool: validates the request and starts the handoff.
   // Answering here means no permission prompt.
   on('tool.call', { tool: TOOL }, async ($, e) => {
-    if (e.agentId !== undefined) return { deny: 'Session-handoff is only allowed in the main session.' }
-    const { request, error } = parseRequest(e)
-    if (error !== undefined) return { deny: error }
-    // The engine refuses command.run from inside a tool.call hook, awaited or not, so the handoff
-    // starts after this hook returns; the commands themselves wait for an idle session
-    isHandoffQueued = true
-    $.clock.after(0, () => handoff($, request))
-    return { result: 'Queued. End your turn now without further tool calls.' }
+    if (isSubAgent(e)) return { deny: 'Session-handoff is only allowed in the main session.' }
+    try {
+      validateHandoff(e)
+      const { next, title } = e
+      await queueHandoff($, next, title)
+      return { result: 'Queued. End your turn now without further tool calls.' }
+    } catch(err) {
+      if (!(err instanceof ValidationError)) throw err
+      return { deny: err.message }
+    }
   })
 
   // Every main session start, by a clear, resume or compaction among others, lets both threshold
-  // notes go out again. A clear also measures the fresh start again; a resume, in this process or
-  // by --resume, takes it from the settings while none is held.
+  // notes go out again
   on('classic.SessionStart', resetOnStart)
 
   // /session-handoff-settings: opens the settings pane
   on('command.run', { command: SETTINGS_COMMAND }, async ($) => {
-    paneError = null
+    await $.state.set(PANE_ERROR, null)
     await $.ui.open({ id: SETTINGS_PANE, title: 'Session Handoff', focus: true, closeOnEscape: true })
     return { text: undefined }
   })
 
-  // Draws the settings pane: one input per setting, a line on what it does, and the last validation error
+  // Draws the settings pane: one input per setting, a line on what it does, and the last validation
+  // error. Reading $.state here subscribes the pane, so every write of them draws it again.
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== SETTINGS_PANE) return next(e)
     const { Box, Text, Input } = $.ui.resolve(e)
-    const { offset, interval, recommendAt, forceAt, minTokens, resumeTokens } = settings
+    const { offset, interval, recommendAt, forceAt, minTokens } = await getSettings($)
+    const paneError = (await $.state.get(PANE_ERROR)).value
     const off = (value: number, text: string) => (value === -1 ? 'Off' : text) + ' · -1 means off'
     return Box({
       flexDirection: 'column',
@@ -338,8 +339,6 @@ export const register: Register = (on) => {
         Text({ dimColor: true, children: off(forceAt, 'One instruction to Claude at ' + forceAt + ' % to hand off at once') }),
         Input({ key: 'minTokens', label: 'Minimum tokens: ', value: String(minTokens), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'minTokens', value) }),
         Text({ dimColor: true, children: off(minTokens, 'Reports, recommend and force apply only from ' + minTokens + ' tokens in context on') }),
-        Input({ key: 'resumeTokens', label: 'Fresh start after resume (tokens): ', value: String(resumeTokens), submitLabel: 'apply', onSubmit: (value) => saveSetting($, 'resumeTokens', value) }),
-        Text({ dimColor: true, children: off(resumeTokens, 'A resume with no measured start assumes ' + resumeTokens + ' tokens') }),
         paneError ? Text({ color: 'red', children: paneError }) : null,
       ],
     })
