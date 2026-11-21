@@ -34,16 +34,22 @@ const PANE_ERROR = { plugin: 'session-handoff', key: 'paneError' } as const
 
 const DESCRIPTION = 'Clears the session after this turn, then starts "next" as the new session\'s first prompt. Put everything the next session needs into "next": the current state including the findings that still matter, what to do next, and the instructions from the user that still apply, without the history of how you got there. Leave out what every session loads anyway, such as CLAUDE.md files, memory and the system prompt. Pass on only instructions the user gave in this conversation; leave out your own working methods, such as how to run or read commands. Call it as the last action in a turn.'
 
-const fillText = (percent: number | undefined) => 'Context window: ' + percent + '% full.'
-// The tool is deferred, so Claude knows only its name until ToolSearch loads it
-const loadText = ' Load ' + TOOL + ' with ToolSearch now.'
-// Claude picks the moment; the note names what a handoff gains and when it stops being a choice
-function recommendationText(percent: number | undefined, settings: Settings, freshTokens: number | undefined) {
-  const fresh = freshTokens === undefined ? '' : '; a fresh session starts at about ' + Math.ceil(freshTokens / 1000) + 'k tokens'
-  const force = settings.forceAt === -1 ? '' : ', and from ' + settings.forceAt + '% on the handoff is required at once'
-  return fillText(percent) + ' Session handoff recommended: hand off at the next natural break, such as a finished task, even when no follow-up task is pending' + fresh + '. The fill is reported every ' + settings.interval + ' points' + force + '.' + loadText
+const toK = (tokens: number) => Math.round(tokens / 1000) + 'k'
+// A percentage alone says little about how much a session carries, so the note names the tokens and
+// how many times a fresh start this is; the mod works out the factor, so Claude reads it as is
+function fillText(context: Context, freshTokens: number) {
+  const tokens = context.tokens as number
+  return 'Context window: ' + toK(tokens) + ' of ' + toK(context.window) + ' tokens (' + context.percent + '%). This session holds ' + Math.round(tokens / freshTokens) + ' times as many tokens as a fresh one, which starts at about ' + toK(freshTokens) + '.'
 }
-const instructionText = (percent: number | undefined, isToolKnown: boolean) => fillText(percent) + ' Session handoff required now: do not continue the task, call session-handoff.' + (isToolKnown ? '' : loadText)
+// The tool is deferred, so Claude knows only its name until ToolSearch loads it
+const loadText = ' Load ' + TOOL + ' with ToolSearch unconditionally now.'
+// In interactive sessions Claude counts the task as ongoing and never finds a break, so the note lets
+// Claude run to an end it knows and hands off at once without one; the force point bounds the room
+function recommendationText(fill: string, settings: Settings) {
+  const force = settings.forceAt === -1 ? '' : ', and from ' + settings.forceAt + '% on the handoff is required at once'
+  return fill + loadText + ' Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every ' + settings.interval + ' points' + force + '.'
+}
+const instructionText = (fill: string, isToolKnown: boolean) => fill + (isToolKnown ? '' : loadText) + ' Session handoff required: unconditionally call session-handoff and end the turn.'
 // Claude Code shows a note to Claude nowhere on screen; these lines stand for it in the transcript view
 const recommendationNotice = (percent: number | undefined) => 'Session handoff recommended at ' + percent + '% full.'
 const instructionNotice = (percent: number | undefined) => 'Session handoff urged at ' + percent + '% full.'
@@ -102,28 +108,19 @@ async function saveSetting($: Engine, field: keyof Settings, value: string) {
 
 // Context fill
 
-async function readContext($: Engine): Promise<Context | undefined> {
-  try {
-    return (await $.session.usage()).context
-  } catch {
-    return undefined
-  }
-}
-
 // -1 below the offset, else how many intervals the fill is past it
 export function reportStep(percent: number | undefined, { offset, interval }: Pick<Settings, 'offset' | 'interval'>) {
   if (typeof percent !== 'number' || percent < offset) return -1
   return Math.floor((percent - offset) / interval)
 }
 
-// Every note waits for the token floor, so a small window doesn't spend its room on reports; a host
-// that reports no token count can't be held to it, so the percentages decide
-const isFloorReached = (context: Context, settings: Settings) => settings.minTokens === -1 || context.tokens === undefined || context.tokens >= settings.minTokens
+// Every note waits for the token floor, so a small window doesn't spend its room on reports
+const isFloorReached = (context: Context, settings: Settings) => settings.minTokens === -1 || (context.tokens as number) >= settings.minTokens
 
 // Whether the fill is due once per interval from the offset on; a threshold note reports it too.
 // Below the floor nothing counts as reported, so the first step past it reports the fill.
-async function isReportDue($: Engine, context: Context | undefined, settings: Settings) {
-  if (!context || !isFloorReached(context, settings)) return false
+async function isReportDue($: Engine, context: Context, settings: Settings) {
+  if (!isFloorReached(context, settings)) return false
   const step = reportStep(context.percent, settings)
   const isDue = step > ((await $.state.get(REPORTED_STEP)).value ?? -1)
   await $.state.set(REPORTED_STEP, step)
@@ -133,8 +130,8 @@ async function isReportDue($: Engine, context: Context | undefined, settings: Se
 // Threshold notes
 
 // Whether the fill is at or past a threshold; -1 is off
-function isPast(context: Context | undefined, threshold: number, settings: Settings): context is Context {
-  if (!context || threshold === -1 || typeof context.percent !== 'number') return false
+function isPast(context: Context, threshold: number, settings: Settings) {
+  if (threshold === -1 || typeof context.percent !== 'number') return false
   return isFloorReached(context, settings) && context.percent >= threshold
 }
 
@@ -169,24 +166,24 @@ async function appendRow($: Engine, type: 'user' | 'system', text: string) {
 
 // Sends the note that is due: the instruction, the recommendation, or the fill report.
 // Every $.state.get of one dispatch reads one moment, so each value is read once, before any write.
-async function sendDueNote($: Engine, context: Context | undefined) {
+async function sendDueNote($: Engine, context: Context) {
   const settings = await getSettings($)
   const isRecommendationSent = (await $.state.get(IS_RECOMMENDATION_SENT)).value ?? false
   const isInstructionSent = (await $.state.get(IS_INSTRUCTION_SENT)).value ?? false
   const isDue = await isReportDue($, context, settings)
+  const fill = fillText(context, await getFreshTokens($))
   if (isPast(context, settings.forceAt, settings) && !isInstructionSent) {
     // The instruction also stands for the recommendation
     await $.state.set(IS_INSTRUCTION_SENT, true)
     await $.state.set(IS_RECOMMENDATION_SENT, true)
     // After a recommendation Claude has loaded the tool
-    await appendRow($, 'user', instructionText(context.percent, isRecommendationSent))
+    await appendRow($, 'user', instructionText(fill, isRecommendationSent))
     await appendRow($, 'system', instructionNotice(context.percent))
   } else if (isPast(context, settings.recommendAt, settings) && !isRecommendationSent) {
     await $.state.set(IS_RECOMMENDATION_SENT, true)
-    const freshTokens = await getFreshTokens($)
-    await appendRow($, 'user', recommendationText(context.percent, settings, freshTokens))
+    await appendRow($, 'user', recommendationText(fill, settings))
     await appendRow($, 'system', recommendationNotice(context.percent))
-  } else if (isDue) await appendRow($, 'user', fillText(context?.percent))
+  } else if (isDue) await appendRow($, 'user', fill)
 }
 
 class ValidationError extends Error {}
@@ -221,7 +218,7 @@ function isSubAgent(e: { readonly agentId?: string | undefined; }) {
 
 async function getFreshTokens($: Engine) {
   return $.state.get(FRESH_TOKENS)
-    .then(({ value }) => value)
+    .then(({ value }) => value as number)
 }
 
 async function estimateSessionTokens($: Engine) {
@@ -288,7 +285,7 @@ export const register: Register = (on) => {
   // The fill is the last response's, so a step after a prompt finds it unchanged and reports nothing new.
   on('turn.step', async function* ($, e, next) {
     if (isSubAgent(e) || await isHandoffQueued($)) return yield* next(e)
-    await sendDueNote($, await readContext($))
+    await sendDueNote($, (await $.session.usage()).context)
     return yield* next(e)
   })
 

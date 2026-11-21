@@ -141,9 +141,13 @@ async function step($: any, index = 1, extra: object = {}) {
   let item = await stream.next()
   while (!item.done) item = await stream.next()
 }
-const LOAD = ' Load mcp__session-handoff__session-handoff with ToolSearch now.'
-const isRecommendation = (row: string, percent: number) => row.startsWith('user:Context window: ' + percent + '% full. Session handoff recommended: ')
-const instruction = (percent: number, isToolKnown = false) => 'user:Context window: ' + percent + '% full. Session handoff required now: do not continue the task, call session-handoff.' + (isToolKnown ? '' : LOAD)
+const LOAD = ' Load mcp__session-handoff__session-handoff with ToolSearch unconditionally now.'
+// The fill in a 200k window, by default at 2000 tokens per point as the usage stub reports it; the
+// factor needs the fresh start of 20k that session.start estimates from 12345
+type Fill = { tokens?: number }
+const fill = (percent: number, { tokens = percent * 2000 }: Fill = {}) => 'Context window: ' + tokens / 1000 + 'k of 200k tokens (' + percent + '%). This session holds ' + Math.round(tokens / 20000) + ' times as many tokens as a fresh one, which starts at about 20k.'
+const isRecommendation = (row: string, percent: number) => row.startsWith('user:' + fill(percent) + LOAD + ' Session handoff recommended: ')
+const instruction = (percent: number, { isToolKnown = false, ...rest }: Fill & { isToolKnown?: boolean } = {}) => 'user:' + fill(percent, rest) + (isToolKnown ? '' : LOAD) + ' Session handoff required: unconditionally call session-handoff and end the turn.'
 
 test('steps report the fill once per interval from the offset on', async ($, on) => {
   let percent: number | undefined
@@ -160,7 +164,7 @@ test('steps report the fill once per interval from the offset on', async ($, on)
     await step($)
     reports.push(rows.length > before ? rows.at(-1) : undefined)
   }
-  expect(reports).toEqual([undefined, undefined, 20, undefined, 25, 41, undefined, 20].map((p) => p && 'user:Context window: ' + p + '% full.'))
+  expect(reports).toEqual([undefined, undefined, 20, undefined, 25, 41, undefined, 20].map((p) => p && 'user:' + fill(p, { tokens: 160000 })))
 })
 
 test('a prompt carries no note', async ($, on) => {
@@ -215,6 +219,8 @@ test('the force threshold tells Claude once to hand off, in place of the recomme
   on('session.usage', () => usage(85))
   stepStub(on)
   const rows = rowStub(on)
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
   await step($)
   await step($)
   expect(rows).toEqual([instruction(85), 'system:Session handoff urged at 85% full.'])
@@ -248,11 +254,11 @@ test('the recommendation names the criterion, the fresh start, the interval and 
   await step($)
   percent = 20
   await step($)
-  expect(rows[0]).toBe('user:Context window: 20% full. Session handoff recommended: hand off at the next natural break, such as a finished task, even when no follow-up task is pending; a fresh session starts at about 20k tokens. The fill is reported every 5 points, and from 40% on the handoff is required at once.' + LOAD)
+  expect(rows[0]).toBe('user:Context window: 40k of 200k tokens (20%). This session holds 2 times as many tokens as a fresh one, which starts at about 20k.' + LOAD + ' Session handoff recommended: call session-handoff at the known end of the task or the task item, otherwise unconditionally at once. The fill is reported every 5 points, and from 40% on the handoff is required at once.')
   percent = 40
   await step($)
   // The recommendation had Claude load the tool
-  expect(rows[2]).toBe(instruction(40, true))
+  expect(rows[2]).toBe(instruction(40, { isToolKnown: true }))
 })
 
 test('session.start estimates the fresh start once, and a reload, clear, compaction or resume keeps it', async ($, on) => {
@@ -275,7 +281,7 @@ test('session.start estimates the fresh start once, and a reload, clear, compact
   expect(held).toEqual([20000])
   percent = 20
   await step($)
-  expect(rows[0]).toContain('starts at about 20k tokens')
+  expect(rows[0]).toContain('starts at about 20k.')
 })
 
 test('a reload keeps the sent notes and the reported step', async ($, on) => {
@@ -345,6 +351,8 @@ test('the first step after a prompt sends a due note too', async ($, on) => {
   on('session.usage', () => usage(85))
   stepStub(on)
   const rows = rowStub(on)
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
   await step($, 0)
   expect(rows[0]).toBe(instruction(85))
 })
@@ -356,6 +364,8 @@ test('no note follows a queued handoff, and a clear lets them go on', async ($, 
   readStub(on)
   stepStub(on)
   const rows = rowStub(on)
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
   await $.tool.call(call({ title: 'T', next: 'n' }))
   await $.tool.call(read)
   await step($)
@@ -374,6 +384,8 @@ test('a stopped chain lets the notes go on in the same session', async ($, on) =
   on('session.usage', () => usage(85))
   stepStub(on)
   const rows = rowStub(on)
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
   await $.tool.call(call({ title: 'T', next: 'n' }))
   await $.turn.complete(turn())
   await clock.advance(HANDOFF_DELAY)
@@ -417,12 +429,14 @@ test('below the token floor no note applies', async ($, on) => {
   on('session.usage', () => usage(50, tokens))
   stepStub(on)
   const rows = rowStub(on)
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
   await step($)
   expect(rows).toEqual([])
   // Past the force threshold once the floor is reached: forced without a recommendation first
   tokens = 160000
   await step($)
-  expect(rows).toEqual([instruction(50), 'system:Session handoff urged at 50% full.'])
+  expect(rows).toEqual([instruction(50, { tokens: 160000 }), 'system:Session handoff urged at 50% full.'])
 })
 
 test('the first step past the token floor reports the fill', async ($, on) => {
@@ -438,15 +452,7 @@ test('the first step past the token floor reports the fill', async ($, on) => {
   tokens = 160000
   await step($)
   await step($)
-  expect(rows).toEqual(['user:Context window: 30% full.'])
-})
-
-test('without a token count the percentages decide alone', async ($, on) => {
-  on('session.usage', () => ({ value: { startedAt: 0, context: { percent: 30, window: 200000 }, rateLimits: [] } }))
-  stepStub(on)
-  const rows = rowStub(on)
-  await step($)
-  expect(rows[0]).toContain('Session handoff recommended: ')
+  expect(rows).toEqual(['user:Context window: 160k of 200k tokens (30%). This session holds 8 times as many tokens as a fresh one, which starts at about 20k.'])
 })
 
 // Whoever drops the prompt reports it

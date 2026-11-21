@@ -35,9 +35,9 @@ Each handoff normally starts a new session, also within one large task. A new se
 
 ### Context reports
 
-The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. The note comes before a step, so once per batch of tool calls, and only Claude sees it. A step after a prompt finds the fill unchanged, because the fill is the last response's, and reports nothing new. After a clear or compaction the fill drops and the reports start over.
+The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. A percentage alone told Claude little about how much the session carries, so the report names the tokens, the window and how many times a fresh start the session holds, for example `Context window: 210k of 1000k tokens (21%). This session holds 11 times as many tokens as a fresh one, which starts at about 20k.` The mod works out the factor. The note comes before a step, so once per batch of tool calls, and only Claude sees it. A step after a prompt finds the fill unchanged, because the fill is the last response's, and reports nothing new. After a clear or compaction the fill drops and the reports start over.
 
-Two thresholds go further. At the first, the report recommends a handoff at the next natural break, such as a finished task, even when no follow-up task is pending. It names the tokens a fresh session starts with, the interval and the force threshold. At the second, the report says the handoff is required now. Each fires once and rearms with every new session, as after a clear, a compaction, a resume or a fork, whether typed, automatic or the mod's own. Claude picks the moment to hand off; the mod sets no rule for it.
+Two thresholds go further. At the first, the report tells Claude to load the tool and recommends a handoff at the known end of the task or the task item, and at once when no end is known. Without that fallback, Claude counted the task as ongoing in interactive sessions and never handed off; the force threshold bounds the room the known end leaves. It names the interval and the force threshold. At the second, the report says to call the tool unconditionally and end the turn. Each fires once and rearms with every new session, as after a clear, a compaction, a resume or a fork, whether typed, automatic or the mod's own.
 
 The tokens a fresh session starts with are estimated once, at the first session start, from Claude Code's context breakdown, and rounded up to ten thousands. The estimate comes out below what a first response reports, about 13.5k against 19k in one setup. The value is held in Claude Code's plugin state, so `/reload-plugins`, a clear, a compaction, a resume and a new process keep it.
 
@@ -100,7 +100,7 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 
 ## Limitations
 
-- **Guidance is advisory.** The mod adds no rules to the system prompt. Claude decides from the tool description, the context reports and the two threshold notes when to hand off.
+- **Guidance is advisory.** The mod adds no rules to the system prompt. The threshold notes tell Claude when to hand off, but only as notes in the conversation, which Claude can still put off.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
 - **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once until the next clear, compact or resume.
 - **A note can wait for your next prompt.** A threshold note due at the last step of a turn reaches Claude only with your next prompt, and nothing stops the turn before that.
