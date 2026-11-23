@@ -141,13 +141,12 @@ async function step($: any, index = 1, extra: object = {}) {
   let item = await stream.next()
   while (!item.done) item = await stream.next()
 }
-const LOAD = ' Load mcp__session-handoff__session-handoff with ToolSearch unconditionally now.'
 // The fill in a 200k window, by default at 2000 tokens per point as the usage stub reports it; the
 // factor needs the fresh start of 20k that session.start estimates from 12345
 type Fill = { tokens?: number }
 const fill = (percent: number, { tokens = percent * 2000 }: Fill = {}) => 'Context window: ' + tokens / 1000 + 'k of 200k tokens (' + percent + '%). This session holds ' + Math.round(tokens / 20000) + ' times as many tokens as a fresh one, which starts at about 20k.'
-const isRecommendation = (row: string, percent: number) => row.startsWith('user:' + fill(percent) + LOAD + ' Session handoff recommended: ')
-const instruction = (percent: number, { isToolKnown = false, ...rest }: Fill & { isToolKnown?: boolean } = {}) => 'user:' + fill(percent, rest) + (isToolKnown ? '' : LOAD) + ' Session handoff required: unconditionally call session-handoff and end the turn.'
+const isRecommendation = (row: string, percent: number) => row.startsWith('user:' + fill(percent) + ' Session handoff recommended: ')
+const instruction = (percent: number, options: Fill = {}) => 'user:' + fill(percent, options) + ' Session handoff required: unconditionally call session-handoff and end the turn.'
 
 test('steps report the fill once per interval from the offset on', async ($, on) => {
   let percent: number | undefined
@@ -254,11 +253,10 @@ test('the recommendation names the criterion, the fresh start, the interval and 
   await step($)
   percent = 20
   await step($)
-  expect(rows[0]).toBe('user:Context window: 40k of 200k tokens (20%). This session holds 2 times as many tokens as a fresh one, which starts at about 20k.' + LOAD + ' Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every 5 points, and from 40% on the handoff is required at once.')
+  expect(rows[0]).toBe('user:Context window: 40k of 200k tokens (20%). This session holds 2 times as many tokens as a fresh one, which starts at about 20k. Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every 5 points, and from 40% on the handoff is required at once.')
   percent = 40
   await step($)
-  // The recommendation had Claude load the tool
-  expect(rows[2]).toBe(instruction(40, { isToolKnown: true }))
+  expect(rows[2]).toBe(instruction(40))
 })
 
 test('session.start estimates the fresh start once, and a reload, clear, compaction or resume keeps it', async ($, on) => {
@@ -301,7 +299,7 @@ test('a reload keeps the sent notes and the reported step', async ($, on) => {
 // The host's own classic SessionStart beneath the plugin
 const classicStub = (on: any) => on('classic.SessionStart', () => ({}))
 
-test('the handoff tool is deferred and takes only next and title', async ($, on) => {
+test('the handoff tool is not deferred and takes only next and title', async ($, on) => {
   let spec: any
   on('tool.register', ($: any, e: any) => {
     spec = e
@@ -311,7 +309,7 @@ test('the handoff tool is deferred and takes only next and title', async ($, on)
   on('session.start', ($: any, e: any) => e)
   on('session.usage', () => usage(0))
   await $.session.start({ cwd: '.' } as any)
-  expect(spec.isDeferred).toBe(true)
+  expect(spec.isDeferred).toBe(false)
   expect(Object.keys(spec.inputSchema.properties)).toEqual(['next', 'title'])
   expect(spec.inputSchema.required).toEqual(['next', 'title'])
 })

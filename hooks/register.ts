@@ -41,15 +41,13 @@ function fillText(context: Context, freshTokens: number) {
   const tokens = context.tokens as number
   return 'Context window: ' + toK(tokens) + ' of ' + toK(context.window) + ' tokens (' + context.percent + '%). This session holds ' + Math.round(tokens / freshTokens) + ' times as many tokens as a fresh one, which starts at about ' + toK(freshTokens) + '.'
 }
-// The tool is deferred, so Claude knows only its name until ToolSearch loads it
-const loadText = ' Load ' + TOOL + ' with ToolSearch unconditionally now.'
 // In interactive sessions Claude counts the task as ongoing and never finds a break, so the note lets
 // Claude run to an end it knows and hands off at once without one; the force point bounds the room
 function recommendationText(fill: string, settings: Settings) {
   const force = settings.forceAt === -1 ? '' : ', and from ' + settings.forceAt + '% on the handoff is required at once'
-  return fill + loadText + ' Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every ' + settings.interval + ' points' + force + '.'
+  return fill + ' Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every ' + settings.interval + ' points' + force + '.'
 }
-const instructionText = (fill: string, isToolKnown: boolean) => fill + (isToolKnown ? '' : loadText) + ' Session handoff required: unconditionally call session-handoff and end the turn.'
+const instructionText = (fill: string) => fill + ' Session handoff required: unconditionally call session-handoff and end the turn.'
 // Claude Code shows a note to Claude nowhere on screen; these lines stand for it in the transcript view
 const recommendationNotice = (percent: number | undefined) => 'Session handoff recommended at ' + percent + '% full.'
 const instructionNotice = (percent: number | undefined) => 'Session handoff urged at ' + percent + '% full.'
@@ -176,8 +174,7 @@ async function sendDueNote($: Engine, context: Context) {
     // The instruction also stands for the recommendation
     await $.state.set(IS_INSTRUCTION_SENT, true)
     await $.state.set(IS_RECOMMENDATION_SENT, true)
-    // After a recommendation Claude has loaded the tool
-    await appendRow($, 'user', instructionText(fill, isRecommendationSent))
+    await appendRow($, 'user', instructionText(fill))
     await appendRow($, 'system', instructionNotice(context.percent))
   } else if (isPast(context, settings.recommendAt, settings) && !isRecommendationSent) {
     await $.state.set(IS_RECOMMENDATION_SENT, true)
@@ -255,7 +252,7 @@ async function registerSessionHandoffTool($: Engine) {
       },
       required: ['next', 'title'],
     },
-    isDeferred: true,
+    isDeferred: false,
   })
 }
 
