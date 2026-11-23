@@ -1,7 +1,7 @@
 {
   "name": "session-handoff",
   "displayName": "Session Handoff",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "types": "./types/session-handoff.d.ts",
   "description": "Lets Claude clear its own session and continue automatically, with one session per independent task",
   "author": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
