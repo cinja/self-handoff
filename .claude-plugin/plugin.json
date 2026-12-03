@@ -3,11 +3,11 @@
   "displayName": "Session Handoff",
   "version": "0.9.0",
   "types": "./types/session-handoff.d.ts",
-  "description": "Lets Claude clear its own session and continue automatically, with one session per independent task",
+  "description": "Lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports",
   "author": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
   "repository": "https://github.com/cinja/session-handoff",
   "homepage": "https://github.com/cinja/session-handoff#readme",
   "license": "MIT",
   "icon": ".claude-plugin/icon.png",
-  "keywords": ["mod", "context", "compaction", "automation", "task-list"]
+  "keywords": ["handoff", "context", "context-window", "session", "compaction", "automation", "task-list"]
 }
