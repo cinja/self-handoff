@@ -35,13 +35,13 @@ Each handoff normally starts a new session, also within one large task. A new se
 
 ### Context reports
 
-The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. A percentage alone told Claude little about how much the session carries, so the report names the tokens, the window and how many times a fresh start the session holds, for example `Context window: 210k of 1000k tokens (21%). This session holds 11 times as many tokens as a fresh one, which starts at about 20k.` The mod works out the factor. The note comes before a step, so once per batch of tool calls, and only Claude sees it. A step after a prompt finds the fill unchanged, because the fill is the last response's, and reports nothing new. After a clear or compaction the fill drops and the reports start over.
+The mod tells Claude how full the context window is: from an offset on, once per interval, for example at 20 %, 25 %, 30 %. A percentage alone told Claude little about how much the session carries, so the report names the tokens, the window and how many times a fresh start the session holds, for example `Context window: 210k of 1000k tokens (21%). This session holds 11 times as many tokens as a fresh one, which starts at about 20k.` The mod works out the factor. The mod reads the fill before and after each step, so once per response, and a report goes out when the step moved the fill into a further interval; it reaches Claude with the next request, and only Claude sees it. After a clear or compaction the fill drops and the reports start over.
 
-Two thresholds go further. At the first, the report recommends a handoff at the known end of the task or task item, and at once when no end is known. Without that fallback, Claude counted the task as ongoing in interactive sessions and never handed off; the force threshold bounds the room the known end leaves. It names the interval and the force threshold. At the second, the report says to call the tool unconditionally and end the turn. Each fires once and rearms with every new session, as after a clear, a compaction, a resume or a fork, whether typed, automatic or the mod's own.
+Two thresholds go further. At the first, the report recommends a handoff at the known end of the task or task item, and at once when no end is known. Without that fallback, Claude counted the task as ongoing in interactive sessions and never handed off; the force threshold bounds the room the known end leaves. It names the interval and the force threshold. At the second, the report says to call the tool unconditionally and end the turn. Each fires when a step moves the fill across it, and again only once the fill has dropped below it and crossed it anew, as after a clear, a compaction, a resume or a rewind. A step that crosses both gets the instruction alone.
 
 The tokens a fresh session starts with are estimated once, at the first session start, from Claude Code's context breakdown, and rounded up to ten thousands. The estimate comes out below what a first response reports, about 13.5k against 19k in one setup. The value is held in Claude Code's plugin state, so `/reload-plugins`, a clear, a compaction, a resume and a new process keep it.
 
-The plugin state also holds the settings and which notes went out, so `/reload-plugins` rearms nothing.
+The plugin state also holds the settings. Which notes went out is kept nowhere, because each note follows from the fill alone, so `/reload-plugins` repeats none.
 
 Reports and thresholds wait until the context holds a minimum number of tokens, so a small context window isn't handed off early nor filled with reports. The first step past it reports the fill. If the fill is already past the second threshold by then, the mod skips the advice and tells Claude to hand off right away.
 
@@ -55,14 +55,14 @@ Run `/session-handoff-settings` to open a pane with these values. They are kept 
 |---|---|---|
 | Offset | 20 % | Fill from which Claude gets context reports |
 | Interval | 5 points | Distance between two reports |
-| Recommend handoff at | 20 % | Fill at which Claude is advised once to plan a handoff; -1 turns it off |
-| Force handoff at | 40 % | Fill at which Claude is told once to hand off now; -1 turns it off |
+| Recommend handoff at | 20 % | Fill whose crossing advises Claude to plan a handoff; -1 turns it off |
+| Force handoff at | 40 % | Fill whose crossing tells Claude to hand off now; -1 turns it off |
 | Minimum tokens | 160000 | Tokens the context must hold before reports and thresholds apply; -1 turns it off |
 
 ## Safeguards
 
 - A handoff starts as soon as Claude calls `session-handoff`; Esc in the rest of that turn may not stop it. Esc in the follow-up turn, before the next call, stops the chain.
-- A chain has no limit; Esc stops it. Each threshold note goes out once until the next clear, compact or resume, so the mod itself pushes for one handoff per clear or compact at most.
+- A chain has no limit; Esc stops it. Each threshold note goes out once per crossing, so the mod itself pushes for one handoff per drop of the fill below the threshold at most.
 - If the follow-up prompt can't start, the chain stops. The message contains the prompt that didn't start.
 - Subagents can't call `session-handoff`.
 
@@ -102,11 +102,12 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 
 - **Guidance is advisory.** The mod adds no rules to the system prompt. The threshold notes tell Claude when to hand off, but only as notes in the conversation, which Claude can still put off.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
-- **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once until the next clear, compact or resume.
+- **Forcing is not a guarantee.** Claude is told to hand off, but nothing makes it; the instruction comes only once, until the fill drops below the force threshold and crosses it again.
 - **A note can wait for your next prompt.** A threshold note due at the last step of a turn reaches Claude only with your next prompt, and nothing stops the turn before that.
 - **The notes are hidden in the normal view.** What Claude reads shows nowhere on screen; the notes stand in the session transcript, and the threshold notes also add a line to it.
-- **Context reports lag one response.** The fill is the one the last model response was answered over, so a report can come a step late. Subagents get none.
-- **A compact that leaves the context past a threshold triggers its note again.** The notes rearm on the compaction, not on the fill, so Claude is told again at its next step.
+- **A note reaches Claude one request after the crossing.** The fill is read once the response that crossed a mark has arrived, so the note goes out with the next request. Subagents get none.
+- **A lowered threshold waits for the next crossing.** A threshold set at or below the current fill sends nothing until the fill has dropped below it and crossed it again.
+- **A dip at a mark repeats its note.** Should the engine shrink the context inside a session, say by clearing old tool results, just below a mark, the next rise past it sends the note again.
 - **Each call hands off.** The mod doesn't guard against a second `session-handoff` call in one turn; each call runs its own clear and follow-up prompt.
 - **A failed command stops the handoff without a report.** If `/clear`, `/rename` or the follow-up prompt fails, the mod starts nothing after it and reports nothing; after a clear, the follow-up prompt is lost.
 - **Follow-up prompts can still repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule.
@@ -117,7 +118,7 @@ In these runs, Haiku handed off only when the force threshold told it to, never 
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there. The tokens a fresh session starts with, the settings and which notes went out are kept in Claude Code's plugin state, which outlasts the process.
+A mod runs inside Claude Code with your permissions and without a sandbox. This one starts prompts, appends notes to the conversation and runs `/clear` and `/rename` without asking you, and the `session-handoff` tool doesn't show a permission prompt. It makes no network requests of its own and doesn't read your files. It keeps its settings in its plugin store as one entry of fixed size, which handoffs never write to, and removes entries that earlier versions left there. The tokens a fresh session starts with and the settings are kept in Claude Code's plugin state, which outlasts the process.
 
 ## Development
 

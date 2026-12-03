@@ -119,11 +119,25 @@ const rowStub = (on: any) => {
   })
   return rows
 }
-// The model's response beneath the plugin: one tool call per step unless given otherwise
-const stepStub = (on: any, toolUses: object[] = [{ name: 'Read', input: {} }]) => {
+// The model's response beneath the plugin, one tool call per step unless given otherwise. The usage
+// stub reports `fill` before a step and the step's target once its response has arrived.
+type Target = { percent?: number; tokens?: number; toolUses?: object[] }
+function fillStub(on: any) {
+  const fill: { percent?: number; tokens?: number; fresh: number } = { fresh: 12345 }
+  let target: Target = {}
+  on('session.usage', () => usage(fill.percent, fill.tokens, fill.fresh))
   on('turn.step', async function* ($: any, e: any) {
+    fill.percent = target.percent
+    fill.tokens = target.tokens
+    const toolUses = target.toolUses ?? [{ name: 'Read', input: {} }]
     return { turnId: e.turnId, index: e.index, answer: '', toolUses, stopReason: 'tool_use', usage: null }
   })
+  // Runs one main-session step whose response leaves the context at `percent`
+  const stepTo = async ($: any, percent: number | undefined, { index = 1, agentId, ...rest }: Omit<Target, 'percent'> & { index?: number; agentId?: string } = {}) => {
+    target = { percent, ...rest }
+    await step($, index, agentId === undefined ? {} : { agentId })
+  }
+  return { fill, stepTo }
 }
 // Collects the fresh starts that land in $.state, which the kit holds
 const stateStub = (on: any) => {
@@ -147,20 +161,18 @@ type Fill = { tokens?: number }
 const fill = (percent: number, { tokens = percent * 2000 }: Fill = {}) => 'Context window: ' + tokens / 1000 + 'k of 200k tokens (' + percent + '%). This session holds ' + Math.round(tokens / 20000) + ' times as many tokens as a fresh one, which starts at about 20k.'
 const isRecommendation = (row: string, percent: number) => row.startsWith('user:' + fill(percent) + ' Session handoff recommended: ')
 const instruction = (percent: number, options: Fill = {}) => 'user:' + fill(percent, options) + ' Session handoff required: unconditionally call session-handoff and end the turn.'
+const urged = (percent: number) => 'system:Session handoff urged at ' + percent + '% full.'
 
-test('steps report the fill once per interval from the offset on', async ($, on) => {
-  let percent: number | undefined
-  on('session.usage', () => usage(percent, 160000))
+test('steps report the fill each time it crosses another interval from the offset on', async ($, on) => {
   on('store.get', () => ({ value: { recommendAt: -1, forceAt: -1 } }))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
   const reports: (string | undefined)[] = []
   for (const value of [undefined, 10, 20, 22, 25, 41, 5, 20]) {
-    percent = value
     const before = rows.length
-    await step($)
+    await stepTo($, value, { tokens: 160000 })
     reports.push(rows.length > before ? rows.at(-1) : undefined)
   }
   expect(reports).toEqual([undefined, undefined, 20, undefined, 25, 41, undefined, 20].map((p) => p && 'user:' + fill(p, { tokens: 160000 })))
@@ -176,53 +188,37 @@ test('a prompt carries no note', async ($, on) => {
   expect(rows).toEqual([])
 })
 
-test('recommends a handoff once, and again only after a clear, compaction or resume', async ($, on) => {
-  on('session.end', ($: any, e: any) => ({ sessionId: e.sessionId }))
-  classicStub(on)
-  let percent = 0
-  on('session.usage', () => usage(percent))
+test('recommends a handoff as the fill crosses the threshold, and again only once it has dropped below', async ($, on) => {
   on('store.get', () => ({ value: { minTokens: -1 } }))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
-  const hits: boolean[] = []
   const notices = () => rows.filter((row) => row.startsWith('system:'))
-  const stepAt = async (value: number) => {
-    percent = value
+  const hits: boolean[] = []
+  // A compaction to 22 stays past the threshold; a clear, compaction, resume or rewind to 10 or 5 drops below it
+  for (const value of [15, 20, 25, 22, 10, 22, 22, 5, 23]) {
     const before = notices().length
-    await step($)
+    await stepTo($, value)
     hits.push(notices().length > before)
   }
-  for (const value of [15, 20, 25, 10, 22]) await stepAt(value)
-  // A subagent's compaction rearms nothing; a precompute or a vetoed one starts no session
-  await $.classic.SessionStart({ source: 'compact', agent_id: 'a1' } as any)
-  await stepAt(22)
-  await $.classic.SessionStart({ source: 'compact' } as any)
-  await stepAt(22)
-  await $.classic.SessionStart({ source: 'clear' } as any)
-  await stepAt(23)
-  // Ending a session rearms nothing, as it can be returned to; nor does a subagent's start
-  await $.session.end({ reason: 'clear', sessionId: 's' } as any)
-  await $.classic.SessionStart({ source: 'resume', agent_id: 'a1' } as any)
-  await stepAt(23)
-  await $.classic.SessionStart({ source: 'resume' } as any)
-  await stepAt(24)
-  expect(hits).toEqual([false, true, false, false, false, false, true, true, false, true])
-  expect(notices()).toEqual([20, 22, 23, 24].map((p) => 'system:Session handoff recommended at ' + p + '% full.'))
-  const percents = [20, 22, 23, 24]
+  // A subagent's step sends nothing
+  await stepTo($, 5, { agentId: 'a1' })
+  await stepTo($, 24, { agentId: 'a1' })
+  expect(hits).toEqual([false, true, false, false, false, true, false, false, true])
+  const percents = [20, 22, 23]
+  expect(notices()).toEqual(percents.map((p) => 'system:Session handoff recommended at ' + p + '% full.'))
   expect(rows.filter((row) => /recommended: /.test(row)).every((row, i) => isRecommendation(row, percents[i]!))).toBe(true)
 })
 
 test('the force threshold tells Claude once to hand off, in place of the recommendation', async ($, on) => {
-  on('session.usage', () => usage(85))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
-  await step($)
-  expect(rows).toEqual([instruction(85), 'system:Session handoff urged at 85% full.'])
+  await stepTo($, 85)
+  await stepTo($, 85)
+  expect(rows).toEqual([instruction(85), urged(85)])
 })
 
 test('a threshold note neither aborts the turn nor starts a prompt', async ($, on) => {
@@ -232,10 +228,9 @@ test('a threshold note neither aborts the turn nor starts a prompt', async ($, o
     isAborted = true
     return { value: undefined }
   })
-  on('session.usage', () => usage(85))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   rowStub(on)
-  await step($)
+  await stepTo($, 85)
   await $.turn.complete(turn())
   await clock.advance(HANDOFF_DELAY)
   expect(isAborted).toBe(false)
@@ -243,61 +238,47 @@ test('a threshold note neither aborts the turn nor starts a prompt', async ($, o
 })
 
 test('the recommendation names the criterion, the fresh start, the interval and the force point', async ($, on) => {
-  let percent = 3
-  on('session.usage', () => usage(percent, percent === 3 ? 12345 : percent * 2000))
   on('store.get', () => ({ value: { minTokens: -1 } }))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
-  percent = 20
-  await step($)
+  await stepTo($, 3, { tokens: 12345 })
+  await stepTo($, 20)
   expect(rows[0]).toBe('user:Context window: 40k of 200k tokens (20%). This session holds 2 times as many tokens as a fresh one, which starts at about 20k. Session handoff recommended: call session-handoff at the known end of the task or task item, otherwise unconditionally at once. The fill is reported every 5 points, and from 40% on the handoff is required at once.')
-  percent = 40
-  await step($)
+  await stepTo($, 40)
   expect(rows[2]).toBe(instruction(40))
 })
 
-test('session.start estimates the fresh start once, and a reload, clear, compaction or resume keeps it', async ($, on) => {
-  classicStub(on)
-  let percent = 3
-  let fresh = 12345
-  on('session.usage', () => usage(percent, percent * 2000, fresh))
+test('session.start estimates the fresh start once, and a reload keeps it', async ($, on) => {
   on('store.get', () => ({ value: { minTokens: -1 } }))
   startStubs(on)
-  stepStub(on)
+  const { fill: now, stepTo } = fillStub(on)
   const held = stateStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
   // Rounded up to ten thousands
   expect(held).toEqual([20000])
-  fresh = 30000
-  for (const source of ['clear', 'compact', 'resume'] as const) await $.classic.SessionStart({ source } as any)
+  now.fresh = 30000
   // A reload runs session.start again on a fresh copy of the module
   await $.session.start({ cwd: '.' } as any)
   expect(held).toEqual([20000])
-  percent = 20
-  await step($)
+  await stepTo($, 20)
   expect(rows[0]).toContain('starts at about 20k.')
 })
 
-test('a reload keeps the sent notes and the reported step', async ($, on) => {
-  on('session.usage', () => usage(25))
+test('a reload repeats no note', async ($, on) => {
   on('store.get', () => ({ value: { minTokens: -1 } }))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
+  await stepTo($, 25)
   expect(rows.length).toBe(2)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
+  await stepTo($, 25)
   expect(rows.length).toBe(2)
 })
-
-// The host's own classic SessionStart beneath the plugin
-const classicStub = (on: any) => on('classic.SessionStart', () => ({}))
 
 test('the handoff tool is not deferred and takes only next and title', async ($, on) => {
   let spec: any
@@ -315,23 +296,21 @@ test('the handoff tool is not deferred and takes only next and title', async ($,
 })
 
 test('a subagent sends no note', async ($, on) => {
-  on('session.usage', () => usage(85))
   readStub(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
-  await step($, 1, { agentId: 'a1' })
+  await stepTo($, 85, { agentId: 'a1' })
   await $.tool.call({ ...read, agentId: 'a1' })
   expect(rows).toEqual([])
 })
 
 test('the recommendation names no force point when forcing is off', async ($, on) => {
   on('store.get', () => ({ value: { minTokens: -1, forceAt: -1 } }))
-  on('session.usage', () => usage(30))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
+  await stepTo($, 30)
   expect(isRecommendation(rows[0]!, 30)).toBe(true)
   expect(rows[0]).not.toContain('required at once')
 })
@@ -346,30 +325,38 @@ test('tool calls send no note', async ($, on) => {
 })
 
 test('the first step after a prompt sends a due note too', async ($, on) => {
-  on('session.usage', () => usage(85))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($, 0)
+  await stepTo($, 85, { index: 0 })
   expect(rows[0]).toBe(instruction(85))
 })
 
-test('no note follows a queued handoff, and a clear lets them go on', async ($, on) => {
-  stubs(on)
-  classicStub(on)
-  on('session.usage', () => usage(85))
+test('the step that calls the handoff tool sends no note', async ($, on) => {
+  const { stepTo } = fillStub(on)
+  const rows = rowStub(on)
+  startStubs(on)
+  await $.session.start({ cwd: '.' } as any)
+  await stepTo($, 85, { toolUses: [{ name: 'Read', input: {} }, { name: TOOL, input: {} }] })
+  expect(rows).toEqual([])
+})
+
+test('no note follows a queued handoff, and the clear lets them go on', async ($, on) => {
+  const { clock } = stubs(on)
   readStub(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
   await $.tool.call(call({ title: 'T', next: 'n' }))
   await $.tool.call(read)
-  await step($)
+  await stepTo($, 85)
   expect(rows).toEqual([])
-  await $.classic.SessionStart({ source: 'clear' } as any)
-  await step($)
+  await $.turn.complete(turn())
+  await clock.advance(HANDOFF_DELAY)
+  await stepTo($, 5)
+  await stepTo($, 85)
   expect(rows[0]).toBe(instruction(85))
 })
 
@@ -379,21 +366,18 @@ test('a stopped chain lets the notes go on in the same session', async ($, on) =
       throw new Error('broken')
     },
   })
-  on('session.usage', () => usage(85))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
   await $.tool.call(call({ title: 'T', next: 'n' }))
   await $.turn.complete(turn())
   await clock.advance(HANDOFF_DELAY)
-  await step($)
+  await stepTo($, 85)
   expect(rows[0]).toBe(instruction(85))
 })
 
 test('neither a fill report nor a threshold note logs a line', async ($, on) => {
-  let percent = 0
-  on('session.usage', () => usage(percent))
   on('store.get', () => ({ value: { minTokens: -1 } }))
   const logs: string[] = []
   on('ui.log', ($: any, e: any) => {
@@ -402,54 +386,44 @@ test('neither a fill report nor a threshold note logs a line', async ($, on) => 
   })
   startStubs(on)
   readStub(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   rowStub(on)
   await $.session.start({ cwd: '.' } as any)
   // The notes stand in the transcript view as system rows, so no line repeats them
-  for (const value of [15, 20, 22, 25, 40]) {
-    percent = value
-    await step($)
-  }
+  for (const value of [15, 20, 22, 25, 40]) await stepTo($, value)
   expect(logs).toEqual([])
 })
 
 test('a refused note is logged', async ($, on) => {
-  on('session.usage', () => usage(85))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const { logs } = stubs(on)
   on('session.append', () => ({ deny: 'policy' }))
-  await step($)
+  await stepTo($, 85)
   expect(logs[0]).toBe('Note not sent: policy')
 })
 
 test('below the token floor no note applies', async ($, on) => {
-  let tokens: number | undefined = 100000
-  on('session.usage', () => usage(50, tokens))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
+  await stepTo($, 50, { tokens: 100000 })
   expect(rows).toEqual([])
   // Past the force threshold once the floor is reached: forced without a recommendation first
-  tokens = 160000
-  await step($)
-  expect(rows).toEqual([instruction(50, { tokens: 160000 }), 'system:Session handoff urged at 50% full.'])
+  await stepTo($, 50, { tokens: 160000 })
+  expect(rows).toEqual([instruction(50, { tokens: 160000 }), urged(50)])
 })
 
 test('the first step past the token floor reports the fill', async ($, on) => {
-  let tokens = 100000
-  on('session.usage', () => usage(30, tokens))
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   on('store.get', () => ({ value: { recommendAt: -1, forceAt: -1 } }))
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
-  await step($)
+  await stepTo($, 30, { tokens: 100000 })
   expect(rows).toEqual([])
-  tokens = 160000
-  await step($)
-  await step($)
+  await stepTo($, 30, { tokens: 160000 })
+  await stepTo($, 30, { tokens: 160000 })
   expect(rows).toEqual(['user:Context window: 160k of 200k tokens (30%). This session holds 8 times as many tokens as a fresh one, which starts at about 20k.'])
 })
 
@@ -500,26 +474,24 @@ test('settings out of range, empty or not whole numbers are refused', () => {
 test('a stored token floor of 0 still turns the floor off', async ($, on) => {
   const { logs } = stubs(on)
   on('store.get', () => ({ value: { minTokens: 0 } }))
-  on('session.usage', () => usage(25, 1000))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
   expect(logs).toEqual([])
-  await step($)
+  await stepTo($, 25, { tokens: 1000 })
   expect(rows[0]).toContain('Session handoff recommended: ')
 })
 
 test('invalid stored settings fall back to the defaults and say so', async ($, on) => {
   const { logs } = stubs(on)
   on('store.get', () => ({ value: { forceAt: 10 } }))
-  on('session.usage', () => usage(85))
   startStubs(on)
-  stepStub(on)
+  const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await $.session.start({ cwd: '.' } as any)
   expect(logs[0]).toContain('using the defaults')
-  await step($)
+  await stepTo($, 85)
   expect(rows[0]).toBe(instruction(85))
 })
 
