@@ -6,7 +6,7 @@
     {
       "name": "session-handoff",
       "source": "./",
-      "description": "Lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports"
+      "description": "Claude Code plugin that lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports"
     }
   ]
 }
