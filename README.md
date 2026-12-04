@@ -1,6 +1,6 @@
 # Session Handoff
 
-A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) that lets Claude manage its own context. When the session has grown large, Claude ends a turn at a point it chooses, clears the session and carries on in a fresh one, starting from a prompt it writes itself. A task list runs unattended, with a separate, resumable session for each task.
+A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) that lets Claude manage its own context. When the session has grown large, Claude ends a turn at a point it chooses, clears the session and carries on in a fresh one, starting from a prompt it writes itself. A task list runs unattended, each session resumable on its own.
 
 ## How it works
 
@@ -14,7 +14,7 @@ The old session stays available through `claude --resume`.
 
 ## Design
 
-- **Claude chooses the moment.** Both thresholds are notes, not interruptions. Claude finishes the step it is in and hands off at a natural break, not at a fixed fill in the middle of an edit. The first threshold is soft on purpose, so Claude can find the best moment. The second is firm, but the call is still Claude's to make.
+- **Claude chooses the moment.** Both thresholds are notes, not interruptions. Claude finishes the step it is in and hands off at a natural break, not at a fixed fill in the middle of an edit. The first threshold is soft on purpose, so Claude can find the best moment. The second tells Claude to hand off now; the mod still forces nothing.
 - **The handoff is the prompt.** Claude writes the follow-up prompt looking ahead. It holds the current state with the findings that still matter, the next step, and the instructions from the user that still apply. Because it is the first message of the new session, the new session has all of it in context. There is no file to read, no path to pass on and nothing to clean up.
 - **One model writes it.** The model that knows the task writes the handoff in its own turn, with no second model summarizing the transcript.
 - **A small footprint.** The system prompt stays as it is. The tool is loaded from the start, so Claude sees its full description. The description defines what goes into the follow-up prompt: no history, nothing every session loads anyway (CLAUDE.md files, memory, system prompt), and none of Claude's own working methods.
@@ -65,7 +65,7 @@ Each threshold fires when a step moves the fill across it. It fires again only a
 
 Reports and thresholds wait until the context holds a minimum number of tokens. Below it, no mark counts as crossed. The first step past the minimum therefore sends the note of the highest mark the fill is past: the instruction past the force threshold, the recommendation past the recommendation threshold, otherwise the fill report.
 
-The size of a fresh session is estimated at session start from Claude Code's context breakdown and rounded up to the next ten thousand. The estimate comes out below what a first response reports, about 13.5k against 19k in one setup. It is kept in Claude Code's plugin state, so `/reload-plugins` keeps it and doesn't estimate again.
+The size of a fresh session is estimated at session start from Claude Code's context breakdown. The raw estimate comes out below what a first response reports, about 13.5k against 19k in one setup, so the mod rounds it up to the next ten thousand, here 20k. It is kept in Claude Code's plugin state, so `/reload-plugins` keeps it and doesn't estimate again.
 
 ### Delivery
 
@@ -137,7 +137,7 @@ In these runs Haiku handed off only on the instruction, never on the recommendat
 - **Each call hands off.** Two `session-handoff` calls in one turn run two clears and two follow-up prompts.
 - **Failed commands go unreported.** If `/clear`, `/rename` or the follow-up prompt fails, the mod starts nothing after it and reports nothing.
 - **Follow-up prompts can repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule.
-- **The fresh-session size is an estimate.** It is below the count of a first response, and later changes to CLAUDE.md files, memory or plugins in the same session don't update it.
+- **The fresh-session size is an estimate.** The raw value is below the count of a first response and only the rounding makes up for it, and later changes to CLAUDE.md files, memory or plugins in the same session don't update it.
 - **Auto-compact may count a cleared session twice.** In one headless Haiku run, auto-compact fired after a clear at 68k of context and reported 196k, about the old and the new session together.
 - **The tool's description is in every request.** With a deferred tool, Opus treated the request to load it as an interruption, put it off and never handed off.
 - **`claude -p` needs open input.** A one-shot `claude -p` run exits after its first result. The chain continues only with `--input-format stream-json` and stdin held open. Set `--max-turns` or `--max-budget-usd` for such runs.
@@ -147,7 +147,7 @@ In these runs Haiku handed off only on the instruction, never on the recommendat
 - Clear handoffs end to end in VS Code with Opus, and headless with Sonnet and Haiku. With Haiku also compact handoffs and the force threshold.
 - Version 0.4.0 interactively in VS Code with Opus: fill reports, the recommendation, the instruction and a clear handoff at the force threshold.
 - Version 0.6.0 in VS Code with Opus up to the instruction.
-- The estimate at session start: about 13.5k, kept across `/reload-plugins`.
+- The estimate at session start: about 13.5k raw, kept across `/reload-plugins`.
 - Delivery and display of appended notes, with a probe mod in Claude Code 2.1.327, headless and in the CLI.
 
 ## Security
