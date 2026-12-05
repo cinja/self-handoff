@@ -5,3 +5,6 @@
 # Local Claude Code state, except the project instructions
 .claude/*
 !.claude/CLAUDE.md
+
+# Python bytecode
+__pycache__/
