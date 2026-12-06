@@ -75,6 +75,27 @@ Each note follows from the fill alone, so the mod doesn't track which notes it h
 
 Without a queued handoff, auto-compaction runs as usual; it is the limit the notes count down to. Between a `self-handoff` call and the end of the turn, the first auto-compaction is skipped, since it would summarize away the tool's answer to end the turn. A second one runs, because auto-compaction also covers a prompt that has grown too long.
 
+## Hooks
+
+What each hook in `hooks/register.ts` does and what it changes. None of them changes Claude's replies, and none adds, removes or changes calls to other tools.
+
+| Hook | What it does | What it changes |
+|---|---|---|
+| `session.start` | Removes entries earlier versions left in the plugin store, estimates the size of a fresh session and registers the `self-handoff` tool. | Adds the `self-handoff` tool to the tools Claude is offered. |
+| `prompt.compose` | Adds the section `self-handoff:policy` (see Delivery) to a system prompt that offers `self-handoff`, so not to a subagent's. | Appends that fixed section to the system prompt; the rest of the request stays as it is. |
+| `session.load` | After a clear, estimates the size of the fresh session; after any load, marks that no handoff is queued. | Nothing in the request or reply. |
+| `session.compact` | Skips the first auto-compaction between a `self-handoff` call and the clear (see Auto-compaction). | Skips that one compaction; manual compactions and all others run. |
+| `turn.step` | Reads the fill before and after each step of the main session. It passes the step on unchanged and waits for it to finish; it doesn't change the step's request, Claude's reply or its tool calls. | When the step crossed a mark, appends a note for Claude with `$.session.append`, which goes out with the next request (see Notes), and for the recommendation and the last chance a transcript line that never reaches Claude. |
+| `tool.call` (`self-handoff` only) | Stands in for the `self-handoff` tool, which the mod registers itself: it checks the arguments and queues the handoff. It answers the call itself, so no permission prompt shows, and refuses it in a subagent or with a missing or blank argument. No other tool's calls pass through it. | Returns `Queued. End your turn now without further tool calls.` as the tool result, or the refusal. |
+
+Once the turn with the `self-handoff` call has ended, the mod runs these commands and submits one prompt, in this order:
+
+1. `/clear` through `$.command.run`, which starts a fresh session.
+2. `/rename <title>` through `$.command.run`, with the `title` argument of the call.
+3. The `next` argument of the call through `$.prompt.submit`, unchanged, as the first prompt of the fresh session. The mod adds nothing to it; Claude Code marks it as coming from the plugin.
+
+It runs no other commands and submits no other prompts.
+
 ## Safeguards
 
 - A handoff starts as soon as Claude calls `self-handoff`. Esc in the rest of that turn may not stop it. Esc in the follow-up turn, before the next call, stops the chain.
@@ -156,10 +177,12 @@ A mod runs inside Claude Code with your permissions and without a sandbox. Witho
 
 It keeps nothing in its plugin store and at session start removes entries left by earlier versions, such as their settings. The size of a fresh session is kept in Claude Code's plugin state, which lasts with the transcript.
 
+The benchmark `bench/run.py` is a development script and not part of the plugin; Claude Code never runs it. It starts `claude` with its own environment variables and reads the run's transcripts from your Claude config folder (`CLAUDE_CONFIG_DIR` or `~/.claude`). It reads no keys or secrets.
+
 ## Development
 
 ```bash
-claude plugin validate .
+claude plugin validate . --strict
 claude plugin test
 ```
 
