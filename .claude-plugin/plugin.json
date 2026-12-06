@@ -1,7 +1,7 @@
 {
   "name": "self-handoff",
   "displayName": "Self Handoff",
-  "version": "0.10.0",
+  "version": "1.0.0",
   "types": "./types/self-handoff.d.ts",
   "description": "Claude Code plugin that lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports",
   "author": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },

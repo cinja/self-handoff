@@ -21,11 +21,10 @@ The old session stays available through `claude --resume`.
 
 ## Install
 
-Requires Claude Code v2.1.287 or later. In a Claude Code session, run:
+Requires Claude Code v2.1.337 or later. In a Claude Code session in the terminal, run:
 
 ```text
-/plugin marketplace add cinja/self-handoff
-/plugin install self-handoff@self-handoff
+/plugin install cinja/self-handoff
 ```
 
 To try it for one session from a local copy:

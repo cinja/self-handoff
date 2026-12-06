@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3570"/>
+      <stop offset="1" stop-color="#17798c"/>
+    </linearGradient>
+    <clipPath id="oldDoc">
+      <rect x="102" y="400" width="308" height="420" rx="34"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1024" height="1024" rx="220" fill="url(#bg)"/>
+
+  <!-- arc arrow: the session hands off to itself -->
+  <path d="M256 430 C 256 170, 768 170, 768 300" fill="none" stroke="#1d5576" stroke-width="100"/>
+  <path d="M678 288 L 858 288 L 768 396 Z" fill="#1d5576" stroke="#1d5576" stroke-width="40" stroke-linejoin="round"/>
+  <path d="M256 430 C 256 170, 768 170, 768 300" fill="none" stroke="#fdc341" stroke-width="64"/>
+  <path d="M678 288 L 858 288 L 768 396 Z" fill="#fdc341"/>
+
+  <!-- old session: document filled almost to the top -->
+  <rect x="102" y="400" width="308" height="420" rx="34" fill="#4b6894"/>
+  <rect x="102" y="466" width="308" height="354" fill="#6d8db0" clip-path="url(#oldDoc)"/>
+  <g fill="#a9bfd2">
+    <rect x="150" y="500" width="210" height="30" rx="15"/>
+    <rect x="150" y="552" width="160" height="30" rx="15"/>
+    <rect x="150" y="604" width="200" height="30" rx="15"/>
+    <rect x="150" y="656" width="140" height="30" rx="15"/>
+    <rect x="150" y="708" width="190" height="30" rx="15"/>
+    <rect x="150" y="760" width="120" height="30" rx="15"/>
+  </g>
+  <!-- fill-level mark -->
+  <rect x="88" y="454" width="336" height="24" rx="12" fill="#fdc341"/>
+
+  <!-- fresh session: clean document with a short note -->
+  <rect x="614" y="400" width="308" height="420" rx="34" fill="#ffffff"/>
+  <g fill="#283a75">
+    <rect x="662" y="500" width="200" height="30" rx="15"/>
+    <rect x="662" y="552" width="130" height="30" rx="15"/>
+  </g>
+</svg>
