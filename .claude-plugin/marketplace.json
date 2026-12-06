@@ -1,10 +1,10 @@
 {
-  "name": "session-handoff",
-  "description": "Development marketplace for testing session-handoff from its repository; not a curated catalog",
+  "name": "self-handoff",
+  "description": "Development marketplace for testing self-handoff from its repository; not a curated catalog",
   "owner": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
   "plugins": [
     {
-      "name": "session-handoff",
+      "name": "self-handoff",
       "source": "./",
       "description": "Claude Code plugin that lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports"
     }

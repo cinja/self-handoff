@@ -1,7 +1,7 @@
 declare module 'claude-code' {
   interface PluginState {
     // Held by the host for the session, so a reload of the module keeps them; a clear starts empty
-    'session-handoff': {
+    'self-handoff': {
       // The tokens a fresh session starts with, estimated at session start and after a clear; lasts with the transcript
       freshTokens: number
       // Set by the handoff tool, so no note follows Claude into the session the handoff starts

@@ -1,4 +1,4 @@
 {
-  "description": "The session-handoff hooks module",
+  "description": "The self-handoff hooks module",
   "modules": ["./register.ts"]
 }

@@ -1,12 +1,12 @@
 {
-  "name": "session-handoff",
-  "displayName": "Session Handoff",
+  "name": "self-handoff",
+  "displayName": "Self Handoff",
   "version": "0.10.0",
-  "types": "./types/session-handoff.d.ts",
+  "types": "./types/self-handoff.d.ts",
   "description": "Claude Code plugin that lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports",
   "author": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
-  "repository": "https://github.com/cinja/session-handoff",
-  "homepage": "https://github.com/cinja/session-handoff#readme",
+  "repository": "https://github.com/cinja/self-handoff",
+  "homepage": "https://github.com/cinja/self-handoff#readme",
   "license": "MIT",
   "icon": ".claude-plugin/icon.png",
   "keywords": ["handoff", "context", "context-window", "session", "compaction", "automation", "task-list"]

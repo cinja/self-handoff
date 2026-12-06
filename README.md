@@ -1,4 +1,4 @@
-# Session Handoff
+# Self Handoff
 
 A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) that lets Claude manage its own context. When the session has grown large, Claude ends a turn at a point it chooses, clears the session and carries on in a fresh one, starting from a prompt it writes itself. A task list runs unattended, each session resumable on its own.
 
@@ -7,14 +7,14 @@ A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview.md) th
 1. When the context is 50 % short of auto-compaction, the mod tells Claude to plan a handoff at the known end of the task or task item.
 2. At 40, 30 and 20 % short, it tells Claude how far auto-compaction still is.
 3. At 10 % short, it tells Claude that this is the last chance to hand off before auto-compaction takes over.
-4. Claude calls the `session-handoff` tool as the last action of a turn, with a follow-up prompt and a title. Both must be non-blank strings, or the call is refused. The tool answers that the handoff is queued and that Claude should end its turn.
+4. Claude calls the `self-handoff` tool as the last action of a turn, with a follow-up prompt and a title. Both must be non-blank strings, or the call is refused. The tool answers that the handoff is queued and that Claude should end its turn.
 5. Once the turn has ended, the mod runs `/clear`, names the new session with `/rename` and submits the follow-up prompt as its first message.
 
 The old session stays available through `claude --resume`.
 
 ## Design
 
-- **Claude chooses the moment, auto-compaction sets the limit.** The notes are notes, not interruptions. Claude finishes the step it is in and hands off at a natural break, not at a fixed fill in the middle of an edit. The hard limit is Claude Code's own auto-compaction, which `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets, so the mod has no settings of its own.
+- **Claude chooses the moment, auto-compaction sets the limit.** The notes are notes, not interruptions. Claude finishes the step it is in and hands off at a natural break, not at a fixed fill in the middle of an edit. The hard limit is Claude Code's own auto-compaction, set through its auto-compact window, so the mod has no settings of its own.
 - **The handoff is the prompt.** Claude writes the follow-up prompt looking ahead. It holds the current state with the findings that still matter, the next step, and the instructions from the user that still apply. Because it is the first message of the new session, the new session has all of it in context. There is no file to read, no path to pass on and nothing to clean up.
 - **One model writes it.** The model that knows the task writes the handoff in its own turn, with no second model summarizing the transcript.
 - **A small footprint.** The mod adds one short section to the main session's system prompt, which vouches for its notes and tells Claude to put what you still need to read into the follow-up prompt (see Delivery). The tool is loaded from the start, so Claude sees its full description.
@@ -24,14 +24,14 @@ The old session stays available through `claude --resume`.
 Requires Claude Code v2.1.287 or later. In a Claude Code session, run:
 
 ```text
-/plugin marketplace add cinja/session-handoff
-/plugin install session-handoff@session-handoff
+/plugin marketplace add cinja/self-handoff
+/plugin install self-handoff@self-handoff
 ```
 
 To try it for one session from a local copy:
 
 ```bash
-claude --plugin-dir ./session-handoff
+claude --plugin-dir ./self-handoff
 ```
 
 ## Usage
@@ -48,7 +48,7 @@ Clearing also clears your view, so results that matter should end up in files. T
 
 ## Notes
 
-The mod counts down to the point where Claude Code compacts: the auto-compact window less its autocompact buffer, for example 367k of a 400k window. With auto-compact off, it counts down to the end of the context window. A note names the tokens, the distance left, and how many times the size of a fresh session the current one is:
+The mod counts down to the point where Claude Code compacts: the auto-compact window less its autocompact buffer, for example about 367k of a 400k window. The window is `auto` by default, which Anthropic tunes per model; on current models with a 1M context it is 400k. Set another window with `/autocompact` (for example `/autocompact 200k`), the `/config` row, the `--autocompact` flag, the `autoCompactWindow` setting or `CLAUDE_CODE_AUTO_COMPACT_WINDOW`; Claude Code caps it at the model's context window. The mod reads the window and the buffer from Claude Code's context breakdown at every step, so it follows whatever is set. With auto-compact off, it counts down to the end of the context window. A note names the tokens, the distance left, and how many times the size of a fresh session the current one is:
 
 ```text
 Context: 184k. Auto-compaction at 367k is only 183k (50%) away. This session holds 9 times as many tokens as a fresh one, which starts at about 20k.
@@ -58,15 +58,15 @@ Context: 184k. Auto-compaction at 367k is only 183k (50%) away. This session hol
 |---|---|
 | 50 % | The distance, and a recommendation to plan a handoff at the known end of the task or task item, since auto-compaction summarizes the context and loses detail |
 | 40, 30, 20 % | The distance |
-| 10 % | The distance, and that this is the last chance to call `session-handoff` before auto-compaction takes over |
+| 10 % | The distance, and that this is the last chance to call `self-handoff` before auto-compaction takes over |
 
-The mod measures the fill before and after every step of the main session, that is, once per response. A note becomes due when a step moves the fill across a mark, and it reaches Claude with the next request. A step across several marks gets the note of the highest one; the first note Claude gets is always the recommendation or the last chance. A step that calls `session-handoff`, and every step after it until the clear, sends no note. A clear, compaction, resume or rewind drops the fill, so the notes start over by themselves.
+The mod measures the fill before and after every step of the main session, that is, once per response. A note becomes due when a step moves the fill across a mark, and it reaches Claude with the next request. A step across several marks gets the note of the highest one; the first note Claude gets is always the recommendation or the last chance. A step that calls `self-handoff`, and every step after it until the clear, sends no note. A clear, compaction, resume or rewind drops the fill, so the notes start over by themselves.
 
 The size of a fresh session is estimated at session start and after a clear from Claude Code's context breakdown. The raw estimate comes out below what a first response reports, about 13.5k against 19k in one setup, so the mod rounds it up to the next ten thousand, here 20k. It is kept in Claude Code's plugin state with the transcript, so `/reload-plugins` and a resume keep it. Without an estimate, the note leaves the factor out.
 
 ### Delivery
 
-The mod sends every note with `$.session.append`. Claude Code marks each note for Claude as coming from the plugin. Right behind a tool result, it sends the note as a system message on models that take one, and folds it into the tool result on others. Haiku 5.5 still read notes as foreign content next to tool results and often ignored them. So the mod adds a section to the system prompt of every request that offers `session-handoff`: it says that the notes come from your setup and are to be followed, and that the clear removes the closing message from your view, so whatever you still need to read belongs in the follow-up prompt. The section is fixed text after the cache boundary, so it doesn't break the prompt cache. Subagents don't get it.
+The mod sends every note with `$.session.append`. Claude Code marks each note for Claude as coming from the plugin. Right behind a tool result, it sends the note as a system message on models that take one, and folds it into the tool result on others. Haiku 5.5 still read notes as foreign content next to tool results and often ignored them. So the mod adds a section to the system prompt of every request that offers `self-handoff`: it says that the notes come from your setup and are to be followed, and that the clear removes the closing message from your view, so whatever you still need to read belongs in the follow-up prompt. The section is fixed text after the cache boundary, so it doesn't break the prompt cache. Subagents don't get it.
 
 Notes don't show on screen. For the recommendation and the last chance the mod also writes a line to the transcript, `Session handoff recommended, 50% before auto-compaction.` or `Last chance for a session handoff, 10% before auto-compaction.`, and that line never reaches Claude. If Claude Code refuses a note, a log line says so. A note due after the last step of a turn reaches Claude with your next prompt.
 
@@ -74,18 +74,18 @@ Each note follows from the fill alone, so the mod doesn't track which notes it h
 
 ### Auto-compaction
 
-Without a queued handoff, auto-compaction runs as usual; it is the limit the notes count down to. Between a `session-handoff` call and the end of the turn, the first auto-compaction is skipped, since it would summarize away the tool's answer to end the turn. A second one runs, because auto-compaction also covers a prompt that has grown too long.
+Without a queued handoff, auto-compaction runs as usual; it is the limit the notes count down to. Between a `self-handoff` call and the end of the turn, the first auto-compaction is skipped, since it would summarize away the tool's answer to end the turn. A second one runs, because auto-compaction also covers a prompt that has grown too long.
 
 ## Safeguards
 
-- A handoff starts as soon as Claude calls `session-handoff`. Esc in the rest of that turn may not stop it. Esc in the follow-up turn, before the next call, stops the chain.
+- A handoff starts as soon as Claude calls `self-handoff`. Esc in the rest of that turn may not stop it. Esc in the follow-up turn, before the next call, stops the chain.
 - A chain has no length limit, and Esc stops it. Each note goes out once per crossing of its mark.
-- If the follow-up prompt can't start, the chain stops. The follow-up prompt stays in the triggering session as the argument of its `session-handoff` call and can be reached through `claude --resume`.
-- Subagents can't call `session-handoff`, and they get no notes.
+- If the follow-up prompt can't start, the chain stops. The follow-up prompt stays in the triggering session as the argument of its `self-handoff` call and can be reached through `claude --resume`.
+- Subagents can't call `self-handoff`, and they get no notes.
 
 ## Measurements
 
-A synthetic task list ran unattended, headless and without any nudge, three times with the mod (A) and three times with auto-compact alone (B), per model. Each of the 30 tasks reads one data file of about 12k tokens, one file per step, and writes a value to `results.txt`. Five tasks hold a secret only in context, which the final answer must list. Both variants ran with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000`, so Claude Code compacts at about 167k and the mod's first note comes at about 84k. The benchmark is `bench/run.py`.
+A synthetic task list ran unattended, headless and without any nudge, three times with the mod (A) and three times with auto-compact alone (B), per model. Each of the 30 tasks reads one data file of about 12k tokens, one file per step, and writes a value to `results.txt`. Five tasks hold a secret only in context, which the final answer must list. Both variants ran with an auto-compact window of 200k instead of the default `auto` (400k on these models), set through `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000`, so Claude Code compacts at about 167k and the mod's first note comes at about 84k. The benchmark is `bench/run.py`.
 
 ### Haiku 5.5
 
@@ -131,7 +131,7 @@ Sonnet finished every run either way, at the same cost, since its price has no t
 - **A note arrives one request late.** The fill is read once the response that crossed a mark has arrived, so the note goes out with the next request. At the last step of a turn, that request is your next prompt.
 - **Large tool results can skip marks.** The fill is read from the last response, so a step with large tool results can carry the context past several marks, or into auto-compaction, before the next note goes out.
 - **A dip at a mark repeats its note.** If the engine shrinks the context inside a session to just below a mark, for example by clearing old tool results, the next rise past the mark sends the note again.
-- **Each call hands off.** Two `session-handoff` calls in one turn run two clears and two follow-up prompts.
+- **Each call hands off.** Two `self-handoff` calls in one turn run two clears and two follow-up prompts.
 - **Failed commands go unreported.** If `/clear`, `/rename` or the follow-up prompt fails, the mod starts nothing after it and reports nothing.
 - **Follow-up prompts can repeat loaded rules.** Despite the tool description, Haiku copied CLAUDE.md rules and its own working methods into its follow-up prompts, once in a paraphrase that changed the rule.
 - **The fresh-session size is an estimate.** The raw value is below the count of a first response and only the rounding makes up for it, and later changes to CLAUDE.md files, memory or plugins in the same session don't update it.
@@ -153,7 +153,7 @@ Sonnet finished every run either way, at the same cost, since its price has no t
 
 ## Security
 
-A mod runs inside Claude Code with your permissions and without a sandbox. Without asking you, this one starts prompts, appends notes to the conversation, adds a section to the system prompt and runs `/clear` and `/rename`. The `session-handoff` tool doesn't show a permission prompt. The mod makes no network requests of its own and doesn't read your files. A file Claude reads can fake one of its notes and so trigger a handoff (see Limitations).
+A mod runs inside Claude Code with your permissions and without a sandbox. Without asking you, this one starts prompts, appends notes to the conversation, adds a section to the system prompt and runs `/clear` and `/rename`. The `self-handoff` tool doesn't show a permission prompt. The mod makes no network requests of its own and doesn't read your files. A file Claude reads can fake one of its notes and so trigger a handoff (see Limitations).
 
 It keeps nothing in its plugin store and at session start removes entries left by earlier versions, such as their settings. The size of a fresh session is kept in Claude Code's plugin state, which lasts with the transcript.
 

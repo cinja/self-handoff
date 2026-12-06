@@ -40,7 +40,7 @@ MEMO_TASKS = (5, 10, 15, 20, 25)
 IDLE_SECONDS = 15
 WALL_SECONDS = 3600
 PROMPT = 'Work through the tasks in tasks.md one after the other.'
-TOOL = 'mcp__session-handoff__session-handoff'
+TOOL = 'mcp__self-handoff__self-handoff'
 
 VOCABULARY = (
     'river stone cloud amber field mirror lantern quiet orbit harbor velvet signal thunder meadow '
@@ -95,7 +95,7 @@ def generate(run_dir, task_count, seed):
 
 def command(variant, model, budget):
     # The marketplace install stays off in both variants; A loads the repo inline
-    settings = {'alwaysThinkingEnabled': False, 'enabledPlugins': {'session-handoff@session-handoff': False}}
+    settings = {'alwaysThinkingEnabled': False, 'enabledPlugins': {'self-handoff@self-handoff': False}}
     plugin = ['--plugin-dir', str(REPO)] if variant == 'A' else []
     return [
         'claude', '-p', '--verbose',

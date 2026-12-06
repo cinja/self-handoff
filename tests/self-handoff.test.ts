@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { markLevel } from '../hooks/register'
 
-const TOOL = 'mcp__session-handoff__session-handoff'
+const TOOL = 'mcp__self-handoff__self-handoff'
 // The mod starts the handoff this many milliseconds after the tool call
 const HANDOFF_DELAY = 0
 const turn = (extra: object = {}) => ({
@@ -165,9 +165,9 @@ const fill = (percent: number) => {
   const tokens = percent * 2000
   return 'Context: ' + tokens / 1000 + 'k. Auto-compaction at 200k is only ' + (200 - tokens / 1000) + 'k (' + (100 - percent) + '%) away. This session holds ' + Math.round(tokens / 20000) + ' times as many tokens as a fresh one, which starts at about 20k.'
 }
-const PLAN = ' Plan a session handoff now: call session-handoff at the known end of the task or task item. Auto-compaction summarizes the context and loses detail; a handoff passes on what matters.'
+const PLAN = ' Plan a session handoff now: call self-handoff at the known end of the task or task item. Auto-compaction summarizes the context and loses detail; a handoff passes on what matters.'
 const recommendation = (percent: number, marks: string) => 'user:' + fill(percent) + PLAN + ' You will be told again at ' + marks + ' left.'
-const lastChance = (percent: number) => 'user:' + fill(percent) + ' This is the last chance for a session handoff on your own terms: call session-handoff now, before auto-compaction takes over.'
+const lastChance = (percent: number) => 'user:' + fill(percent) + ' This is the last chance for a session handoff on your own terms: call self-handoff now, before auto-compaction takes over.'
 const start = async ($: any, on: any) => {
   startStubs(on)
   await $.session.start({ cwd: '.' } as any)
@@ -256,14 +256,14 @@ test('with auto-compact off the notes count down to the end of the context windo
   const rows = rowStub(on)
   await start($, on)
   await stepTo($, undefined, { tokens: 900000 })
-  expect(rows[0]).toBe('user:Context: 900k. The end of the 1000k context window is only 100k (10%) away. This session holds 45 times as many tokens as a fresh one, which starts at about 20k. This is the last chance for a session handoff on your own terms: call session-handoff now, before the end of the context window takes over.')
+  expect(rows[0]).toBe('user:Context: 900k. The end of the 1000k context window is only 100k (10%) away. This session holds 45 times as many tokens as a fresh one, which starts at about 20k. This is the last chance for a session handoff on your own terms: call self-handoff now, before the end of the context window takes over.')
 })
 
 test('a note without a fresh-start estimate leaves the factor out', async ($, on) => {
   const { stepTo } = fillStub(on)
   const rows = rowStub(on)
   await stepTo($, 90)
-  expect(rows[0]).toBe('user:Context: 180k. Auto-compaction at 200k is only 20k (10%) away. This is the last chance for a session handoff on your own terms: call session-handoff now, before auto-compaction takes over.')
+  expect(rows[0]).toBe('user:Context: 180k. Auto-compaction at 200k is only 20k (10%) away. This is the last chance for a session handoff on your own terms: call self-handoff now, before auto-compaction takes over.')
 })
 
 test('session.start estimates the fresh start once, and a reload keeps it', async ($, on) => {
@@ -310,7 +310,7 @@ test('a system prompt that offers the tool gets the policy section, others do no
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'Intro', scope: 'shared' }] }))
   const compose = (tools: string[]) => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools, outputStyle: null, traits: [] } as any) as Promise<any>
   const offered = await compose(['Read', TOOL])
-  expect(offered.sections.map((section: any) => section.id)).toEqual(['intro', 'session-handoff:policy'])
+  expect(offered.sections.map((section: any) => section.id)).toEqual(['intro', 'self-handoff:policy'])
   expect(offered.sections[1].scope).toBe('session')
   expect(offered.sections[1].text).toContain('into "next"')
   expect((await compose(['Read'])).sections.map((section: any) => section.id)).toEqual(['intro'])
