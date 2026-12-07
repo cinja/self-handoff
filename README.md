@@ -27,6 +27,12 @@ Requires Claude Code v2.1.337 or later. In a Claude Code session in the terminal
 /plugin install cinja/self-handoff
 ```
 
+To install it from its marketplace instead, which works on Claude Code v2.1.275 or later, run:
+
+```text
+/plugin install self-handoff --marketplace cinja/self-handoff
+```
+
 To try it for one session from a local copy:
 
 ```bash

@@ -7,7 +7,6 @@ Claude Code mod; all logic is in `hooks/register.ts`, tests are in `tests/`.
 - Declare every `$.state` key in `types/self-handoff.d.ts`, the contract `plugin.json` names under `types`.
 - Start the clear outside the `tool.call` hook, through `$.clock.after`; the engine refuses `command.run` inside it.
 - Keep the plugin `name` stable, because changing it breaks installs; bump `version` in `plugin.json` for each release.
-- Ship no `marketplace.json`; users install the plugin by its git address with `/plugin install cinja/self-handoff`.
 - Update the README's limitations when behavior changes.
 - Write code, docs, and messages shown to users in English; this is an English project.
 - Conventional Commits; branch names `<type>/<short-description>`; LF line endings.

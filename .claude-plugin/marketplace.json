@@ -1,0 +1,12 @@
+{
+  "name": "self-handoff",
+  "description": "Marketplace for installing self-handoff, the Claude Code plugin that lets Claude hand off its own session",
+  "owner": { "name": "Cinja Kirchheim", "url": "https://github.com/cinja" },
+  "plugins": [
+    {
+      "name": "self-handoff",
+      "source": "./",
+      "description": "Claude Code plugin that lets Claude decide when to clear its own session and continue in a fresh one, guided by context window reports"
+    }
+  ]
+}
